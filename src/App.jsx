@@ -16,6 +16,7 @@ import {
 } from './utils/printProduction.js';
 import GangSheet, { makeGangEntry } from './GangSheet.jsx';
 import MockupStudio from './MockupStudio.jsx';
+import LandingPage from './LandingPage.jsx';
 import { createWhiteUnderbasePreview } from './utils/underbase.js';
 import { deleteProject, getProject, listProjects, saveProject } from './utils/projectStore.js';
 import { removeBackground, hexToRgb, rgbToHex } from './utils/backgroundRemoval.js';
@@ -248,8 +249,38 @@ const drawRegistrationMarksOnCanvas = (ctx, width, height, color = '#000000') =>
 // COMPONENTE PRINCIPAL
 // ============================================================================
 export default function App() {
+  // Vista raíz: Landing Page comercial por defecto (Opción A), con bypass vía ?app=1 o preferencia guardada
+  const [skipLandingNextTime, setSkipLandingNextTime] = useState(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem('amazonia_skip_landing') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [viewMode, setViewMode] = useState(() => {
+    try {
+      if (typeof window === 'undefined') return 'studio';
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('app') === '1' || window.location.hash === '#studio') return 'studio';
+      if (window.localStorage.getItem('amazonia_skip_landing') === '1') return 'studio';
+      return 'landing';
+    } catch {
+      return 'landing';
+    }
+  });
+
+  const handleToggleSkipLanding = useCallback((checked) => {
+    setSkipLandingNextTime(checked);
+    try {
+      if (checked) window.localStorage.setItem('amazonia_skip_landing', '1');
+      else window.localStorage.removeItem('amazonia_skip_landing');
+    } catch {
+      // Ignorar si localStorage no está disponible
+    }
+  }, []);
+
   // Navegación de módulos
-  const [activeTab, setActiveTab] = useState('bg'); // 'bg' | 'halftone' | 'vector' | 'scale' | 'export'
+  const [activeTab, setActiveTab] = useState('bg'); // 'bg' | 'halftone' | 'vector' | 'scale' | 'gangsheet' | 'mockups' | 'export'
 
   // Estado de la imagen maestra y pila de historial (Undo/Redo)
   const [history, setHistory] = useState([]);
@@ -1219,7 +1250,7 @@ export default function App() {
   // RENDERIZADO DEL LIENZO EN TIEMPO REAL (COALESCIDO CON REQUESTANIMATIONFRAME)
   // ==========================================================================
   useEffect(() => {
-    if (!currentBaseImageData || !displayCanvasRef.current) return;
+    if (viewMode !== 'studio' || !currentBaseImageData || !displayCanvasRef.current) return;
 
     const runRender = () => {
       let previewData = currentBaseImageData;
@@ -1241,6 +1272,7 @@ export default function App() {
     }
     runRender();
   }, [
+    viewMode,
     currentBaseImageData,
     activeTab,
     bgInteractionMode,
@@ -1822,15 +1854,39 @@ export default function App() {
     };
   };
 
+  if (viewMode === 'landing') {
+    return (
+      <LandingPage
+        hasActiveSession={history.length > 0}
+        skipLandingNextTime={skipLandingNextTime}
+        onToggleSkipLanding={handleToggleSkipLanding}
+        onEnterStudio={(targetTab = 'bg') => {
+          setActiveTab(targetTab);
+          setViewMode('studio');
+        }}
+        onUploadAndEnter={async (files) => {
+          setViewMode('studio');
+          setActiveTab('bg');
+          await handleFilesSelected(files);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-stone-950 text-stone-100 flex flex-col font-sans select-none overflow-x-hidden">
       {/* ====================================================================
           BARRA SUPERIOR (HEADER)
       ==================================================================== */}
       <header className="h-16 bg-stone-900/90 border-b border-stone-800 px-4 lg:px-6 flex items-center justify-between gap-3 z-20 backdrop-blur-md">
-        {/* Marca */}
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl overflow-hidden bg-white shadow-lg shadow-emerald-500/20">
+        {/* Marca (clic para volver a la Landing Page sin perder el proyecto actual) */}
+        <button
+          type="button"
+          onClick={() => setViewMode('landing')}
+          title="Volver a la portada de inicio (sin perder tu diseño actual)"
+          className="flex items-center gap-3 text-left group cursor-pointer"
+        >
+          <div className="w-10 h-10 rounded-xl overflow-hidden bg-white shadow-lg shadow-emerald-500/20 group-hover:ring-2 group-hover:ring-emerald-400/60 transition">
             <img src={logo} alt="AmazoniaInk" className="w-full h-full object-cover" />
           </div>
           <div>
@@ -1846,7 +1902,7 @@ export default function App() {
               Laboratorio de preimpresión, semitonos, vectorización y corte de fondos
             </p>
           </div>
-        </div>
+        </button>
 
         {/* Controles superiores según el modo activo */}
         {activeTab === 'gangsheet' || activeTab === 'mockups' ? (
