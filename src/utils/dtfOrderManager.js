@@ -36,16 +36,21 @@ export const calculateDtfPricingQuote = ({
   const rawMeters = Number((safeHeightCm / 100).toFixed(3));
 
   if (safeHeightCm <= 0) {
+    const safeBase = Number(basePricePerMeter) || 12.5;
     return {
       rawMeters: 0,
+      exactMeters: 0,
       billableMeters: 0,
       widthFactor: 1,
-      basePricePerMeter: Number(basePricePerMeter) || 12.5,
+      basePricePerMeter: safeBase,
       discountPercent: 0,
+      discountAmount: 0,
       tierLabel: 'Sin diseños',
-      effectivePricePerMeter: Number(basePricePerMeter) || 12.5,
+      effectivePricePerMeter: safeBase,
+      unitPricePerMeter: safeBase,
       subtotal: 0,
       urgentFee: 0,
+      netTotal: 0,
       taxRatePercent: Number(taxRatePercent) || 0,
       taxAmount: 0,
       total: 0,
@@ -80,23 +85,29 @@ export const calculateDtfPricingQuote = ({
     (adjustedBaseRate * (1 - discountPercent / 100)).toFixed(2)
   );
 
+  const grossSubtotal = Number((billableMeters * adjustedBaseRate).toFixed(2));
   const subtotal = Number((billableMeters * effectivePricePerMeter).toFixed(2));
+  const discountAmount = Number(Math.max(0, grossSubtotal - subtotal).toFixed(2));
   const urgentFee = urgentProduction ? Number((subtotal * 0.2).toFixed(2)) : 0;
-  const taxableBase = subtotal + urgentFee;
+  const taxableBase = Number((subtotal + urgentFee).toFixed(2));
   const safeTaxRate = Math.max(0, Number(taxRatePercent) || 0);
   const taxAmount = Number(((taxableBase * safeTaxRate) / 100).toFixed(2));
   const total = Number((taxableBase + taxAmount).toFixed(2));
 
   return {
     rawMeters,
+    exactMeters: rawMeters,
     billableMeters,
     widthFactor,
     basePricePerMeter: adjustedBaseRate,
     discountPercent,
+    discountAmount,
     tierLabel: matchedTier.label,
     effectivePricePerMeter,
+    unitPricePerMeter: effectivePricePerMeter,
     subtotal,
     urgentFee,
+    netTotal: taxableBase,
     taxRatePercent: safeTaxRate,
     taxAmount,
     total,

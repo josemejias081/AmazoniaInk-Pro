@@ -32,72 +32,58 @@ const STUDIO_MODULES = [
   {
     id: 'bg',
     step: '01',
-    title: 'Quitar Fondo Inteligente + Choke DTF',
-    badge: 'CIE L*a*b* + Sobel',
+    title: 'Quitar fondo',
+    badge: 'CUENTAGOTAS · IA',
     icon: Eraser,
-    description:
-      'Elimina fondos sólidos (Solo Exterior o Knockout Total) y fotografías complejas con segmentación perceptual CIE L*a*b* + barrera Sobel. Incluye contracción de bordes (Choke) y pincel manual sin destruir el historial.',
-    highlights: ['Sin halos blancos en DTF', 'Pincel borrador y restaurador', 'Simulador de prenda en vivo']
+    description: 'Knockout y contracción DTF.'
   },
   {
     id: 'halftone',
     step: '02',
-    title: 'Semitonos Tacto Cero & CMYK',
-    badge: 'DTF & Serigrafía',
+    title: 'Semitonos',
+    badge: 'LPI',
     icon: Grid,
-    description:
-      'Convierte degradados y sombras en tramas transpirables de tacto suave para camiseta negra (Knockout de Sombra), fotolitos monocromos de alta densidad o cuatricromía CMYK clásica (15° / 75° / 0° / 45°).',
-    highlights: ['Trama clásica + Floyd–Steinberg', 'Control LPI, ángulo y curva tonal', 'Descarga PNG 300/600 DPI']
+    description: 'Tramas DTF y fotolitos.'
   },
   {
     id: 'vector',
     step: '03',
-    title: 'Vectorización Industrial v2 (Curvas Bézier)',
-    badge: 'K-Means++ · SVG',
+    title: 'Vectorizar',
+    badge: 'SVG',
     icon: Layers,
-    description:
-      'Separa tintas planas con K-Means++ perceptual (captura incluso detalles pequeños de alto contraste), genera curvas Bézier cúbicas suaves para Illustrator/Plotter con trapping serigráfico y fotolitos vectoriales a 300/600 DPI.',
-    highlights: ['Rejillas hasta 960 px (Ultra Texto)', 'Nodos Bézier M/L/C/Z + evenodd', 'Fotolitos negros con cruces de registro']
+    description: 'Separación SVG y pantallas.'
   },
   {
     id: 'scale',
     step: '04',
-    title: 'Escalado Físico, Base Blanca y Espejo',
-    badge: '300 / 600 DPI',
+    title: 'Escalar y espejo',
+    badge: '300 DPI',
     icon: Maximize2,
-    description:
-      'Calcula dimensiones exactas en cm o pulgadas con indicador de DPI efectivos reales, previsualiza y exporta la máscara de base blanca con choke a resolución final e incrusta el chunk físico pHYs para cualquier RIP.',
-    highlights: ['Modo Espejo para DTF y Sublimación', 'Base blanca separada alineada', 'Validación real de nitidez']
+    description: 'Medidas en cm a 300 DPI.'
   },
   {
     id: 'gangsheet',
     step: '05',
-    title: 'Creador de Metros DTF (Bobina 58–60 cm)',
-    badge: 'Hasta 2.5 m · 220 MPx',
+    title: 'Plancha DTF',
+    badge: '58 CM',
     icon: Ruler,
-    description:
-      'Montador interactivo a pantalla completa estilo taller comercial: auto-compactado inteligente, control de solapes y resolución por pieza, exportación streaming por franjas hasta 220 MPx, división en tramos de 1 m y pasarela de pedido.',
-    highlights: ['Auto-Build por lotes y relleno de filas', 'Tramos automáticos de 100 cm', 'Pedido por WhatsApp, Webhook o JSON+PNG']
+    description: 'Montaje de varios diseños.'
   },
   {
     id: 'mockups',
     step: '06',
-    title: 'Estudio de Mockups 3D & Fichas Cliente',
-    badge: 'Fotorrealista',
+    title: 'Mockups 3D',
+    badge: 'FICHAS',
     icon: Shirt,
-    description:
-      'Presenta tus diseños a escala real en cm sobre fotografías reales de estudio (camiseta frontal/espalda, sudadera, gorra, tote bag, libro 3D, termo) y taza 11 oz con giro 360°, asa orbital y vista de fondo exterior.',
-    highlights: ['Pliegues y sombras reales sobre el arte', 'Ficha de Aprobación PNG lista para WhatsApp', 'Sube fotos de tus propios productos']
+    description: 'Camisetas, tazas, gorras y libros.'
   },
   {
     id: 'export',
     step: '07',
-    title: 'Centro de Exportación & Proyectos Locales',
-    badge: '100% Privado',
+    title: 'Exportación',
+    badge: 'PNG · SVG',
     icon: Download,
-    description:
-      'Exporta en PNG 300/600 DPI (en segundo plano con Web Worker), JPEG o WEBP, guarda proyectos completos con historial y plancha DTF en IndexedDB y trabaja sin subir archivos confidenciales a ningún servidor.',
-    highlights: ['Procesamiento local en tu equipo', 'Guardado instantáneo en navegador', 'Listo para AcroRIP, Cadlink y Flexi']
+    description: 'PNG 300 DPI, SVG y fotolitos.'
   }
 ];
 
@@ -445,73 +431,78 @@ export default function LandingPage({
       </section>
 
       {/* ====================================================================
-          3. SHOWCASE DE LOS 7 MÓDULOS REALES (BENTO GRID INTERACTIVO)
+          3. FLUJO DE TRABAJO: SIETE PASOS (DISEÑO MINIMALISTA 8 TARJETAS)
       ==================================================================== */}
-      <section id="modulos" className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
-        <div className="mb-10 max-w-2xl space-y-2">
-          <span className="text-xs font-bold uppercase tracking-widest text-emerald-400">
-            Todo el flujo de preimpresión en una sola herramienta
-          </span>
-          <h2 className="text-2xl font-black tracking-tight text-white sm:text-4xl">
-            7 módulos diseñados para producción real de taller
-          </h2>
-          <p className="text-sm text-stone-400">
-            Haz clic en cualquier módulo para abrir el estudio directamente en esa herramienta.
-          </p>
-        </div>
+      <section
+        id="modulos"
+        className="border-b border-stone-900 bg-stone-950 py-20 lg:py-24"
+      >
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="mx-auto max-w-2xl text-center">
+            <span className="inline-flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-amber-400">
+              <span>◇</span>
+              <span>Flujo de trabajo</span>
+            </span>
+            <h2 className="mt-4 text-3xl font-extrabold leading-[1.06] tracking-tight text-stone-100 sm:text-5xl">
+              Siete pasos.
+              <span className="block text-stone-600">Del archivo del cliente a la prensa.</span>
+            </h2>
+            <p className="mx-auto mt-4 max-w-xl text-sm leading-relaxed text-stone-400 sm:text-base">
+              Cada herramienta abre directamente en el estudio. Úsalas en orden o salta a la que
+              necesites.
+            </p>
+          </div>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {STUDIO_MODULES.map((mod, idx) => {
-            const Icon = mod.icon;
-            const isFeatured = idx === 4 || idx === 5;
-            return (
-              <div
-                key={mod.id}
-                className={`group flex flex-col justify-between rounded-2xl border p-5 transition ${
-                  isFeatured
-                    ? 'border-emerald-500/35 bg-gradient-to-b from-emerald-500/10 to-stone-900/90'
-                    : 'border-stone-800 bg-stone-900/75 hover:border-stone-700'
-                }`}
-              >
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
-                        <Icon className="h-5 w-5" />
-                      </div>
-                      <span className="font-mono text-xs font-bold text-stone-500">
-                        PASO {mod.step}
-                      </span>
-                    </div>
-                    <span className="rounded-full border border-stone-700 bg-stone-950 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
-                      {mod.badge}
-                    </span>
-                  </div>
-
-                  <h3 className="text-base font-extrabold text-white">{mod.title}</h3>
-                  <p className="text-xs leading-relaxed text-stone-300">{mod.description}</p>
-
-                  <ul className="space-y-1.5 pt-1 text-xs text-stone-300">
-                    {mod.highlights.map((h) => (
-                      <li key={h} className="flex items-center gap-2">
-                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                        <span>{h}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
+          <div className="mt-12 grid grid-cols-1 gap-3.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+            {STUDIO_MODULES.map((mod) => {
+              const Icon = mod.icon;
+              return (
                 <button
+                  key={mod.id}
                   type="button"
                   onClick={() => onEnterStudio(mod.id)}
-                  className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-stone-700 bg-stone-950 px-4 py-2.5 text-xs font-bold text-stone-100 transition group-hover:border-emerald-500/60 group-hover:bg-emerald-500 group-hover:text-stone-950 cursor-pointer"
+                  className="group relative flex flex-col gap-2.5 rounded-[18px] border border-stone-800 bg-stone-900 p-5 text-left transition duration-200 hover:-translate-y-0.5 hover:border-emerald-500 hover:bg-gradient-to-b hover:from-emerald-950/60 hover:to-stone-900 cursor-pointer"
                 >
-                  <span>Abrir módulo {mod.step}</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <span className="absolute right-4 top-4 font-mono text-[10px] tracking-widest text-stone-600">
+                    {mod.step}
+                  </span>
+                  <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-stone-700 bg-stone-800 text-emerald-400 transition group-hover:border-emerald-400 group-hover:bg-emerald-500 group-hover:text-stone-950">
+                    <Icon className="h-5 w-5" />
+                  </span>
+                  <h3 className="mt-1 text-[15px] font-extrabold uppercase tracking-wide text-stone-100">
+                    {mod.title}
+                  </h3>
+                  <p className="text-[13px] leading-snug text-stone-400">{mod.description}</p>
+                  <span className="mt-auto self-start rounded-md border border-stone-700 bg-stone-950 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-amber-300">
+                    {mod.badge}
+                  </span>
                 </button>
-              </div>
-            );
-          })}
+              );
+            })}
+
+            {/* 8ª tarjeta punteada "Abrir estudio" para equilibrar la cuadrícula */}
+            <button
+              type="button"
+              onClick={() => onEnterStudio('bg')}
+              className="group relative flex flex-col gap-2.5 rounded-[18px] border border-dashed border-stone-700 bg-stone-900 p-5 text-left transition duration-200 hover:-translate-y-0.5 hover:border-emerald-500 hover:bg-gradient-to-b hover:from-emerald-950/60 hover:to-stone-900 cursor-pointer"
+            >
+              <span className="absolute right-4 top-4 font-mono text-[10px] tracking-widest text-stone-600">
+                →
+              </span>
+              <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-stone-700 bg-stone-800 text-amber-400 transition group-hover:border-emerald-400 group-hover:bg-emerald-500 group-hover:text-stone-950">
+                <Sparkles className="h-5 w-5" />
+              </span>
+              <h3 className="mt-1 text-[15px] font-extrabold uppercase tracking-wide text-stone-100">
+                Abrir estudio
+              </h3>
+              <p className="text-[13px] leading-snug text-stone-400">
+                Todo el flujo en una sola pantalla.
+              </p>
+              <span className="mt-auto self-start rounded-md border border-stone-700 bg-stone-950 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-amber-300">
+                GRATIS
+              </span>
+            </button>
+          </div>
         </div>
       </section>
 
@@ -829,7 +820,7 @@ export default function LandingPage({
       ==================================================================== */}
       <footer className="border-t border-stone-800 bg-stone-950">
         <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
-          <div className="flex flex-col items-center justify-between gap-6 rounded-3xl border border-emerald-500/30 bg-gradient-to-r from-emerald-500/15 via-stone-900 to-stone-900 p-8 text-center md:flex-row md:text-left">
+          <div className="flex flex-col items-center justify-between gap-6 rounded-3xl border border-emerald-500/35 bg-emerald-500/15 p-8 text-center md:flex-row md:text-left">
             <div className="space-y-2">
               <h3 className="text-xl font-black text-white sm:text-2xl">
                 ¿Listo para preparar tu próximo diseño o metro DTF?
