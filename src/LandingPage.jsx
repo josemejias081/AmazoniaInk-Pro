@@ -87,26 +87,33 @@ const STUDIO_MODULES = [
   }
 ];
 
+// Cambiar a `true` cuando se habilite la cotización comercial / pasarela de pagos en la landing
+const SHOW_DTF_PRICING_CALCULATOR = false;
+
 const FAQ_ITEMS = [
   {
-    q: '¿Mis diseños o los archivos de mis clientes se suben a algún servidor externo?',
-    a: 'No. Todo el procesamiento (recorte de fondo, semitonos, vectorización Bézier, montaje de metros DTF y mockups) se ejecuta al 100% en tu navegador mediante Canvas 2D, OffscreenCanvas, Web Workers e IndexedDB. Tus diseños nunca salen de tu ordenador salvo que tú mismo configures un Webhook de pedido.'
+    q: '¿Mis diseños o los logos de mis clientes son privados?',
+    a: 'Totalmente. Todo se trabaja directo en tu navegador, sin subir tus imágenes a servidores externos ni a la nube. Tus archivos y los de tus clientes se quedan siempre en tu equipo.'
   },
   {
-    q: '¿Qué longitud de rollo DTF puedo exportar a 300 DPI sin que falle el navegador?',
-    a: 'El motor de exportación por franjas en streaming (Banded PNG Encoder) soporta hasta 220 Megapíxeles (~2.5 metros lineales en bobina de 58–60 cm a 300 DPI reales) e incrusta automáticamente el bloque binario pHYs de 300 DPI. Además, para rollos de más de 1 metro puedes pulsar "Tramos 1m" para descargar cada metro lineal por separado.'
+    q: '¿Puedo armar metros completos de DTF listos para mandar a imprimir?',
+    a: 'Sí. Puedes acomodar varios diseños en una misma plancha de 58 o 60 cm de ancho y descargarla en alta calidad lista para imprimir. Si tu rollo pasa del metro de largo, también puedes bajarlo dividido en tramos de 1 metro para trabajarlo más cómodo.'
   },
   {
-    q: '¿Los archivos SVG del vectorizador sirven para Adobe Illustrator y plotter de corte de vinilo?',
-    a: 'Sí. El Vectorizador Industrial v2 traza contornos topológicos con des-escalonado, simplificación Ramer–Douglas–Peucker y curvas de Bézier cúbicas (comandos M, L, C, Z con fill-rule="evenodd" y trapping opcional), entregando nodos suaves y dimensiones físicas reales en cm o pulgadas.'
+    q: '¿Los archivos vectorizados sirven para vinilo textil o para abrir en Illustrator y Corel?',
+    a: 'Sí. Al vectorizar obtienes trazos limpios y suaves que puedes abrir sin problema en Illustrator, CorelDRAW o enviar directo a tu plotter de corte de vinilo, ya con el tamaño real en centímetros.'
   },
   {
-    q: '¿Los PNG exportados respetan el tamaño exacto al abrirlos en AcroRIP, Digital Factory (Cadlink) o CorelDRAW?',
-    a: 'Sí. Todos los PNG de producción (diseño individual, semitono, base blanca, fotolitos y planchas DTF) incluyen el chunk físico pHYs calibrado a 150, 200, 300 o 600 DPI para que tu software RIP reconozca automáticamente las medidas exactas en centímetros.'
+    q: '¿Cuando descargo un diseño sale con el tamaño exacto en centímetros?',
+    a: 'Sí. Si configuraste tu logo a 28 cm de ancho, al abrirlo en tu programa de impresión o diseño llegará exactamente a 28 cm, sin tener que volver a medirlo ni perder nitidez.'
   },
   {
-    q: '¿Cómo funciona la Ficha de Aprobación de Cliente en el módulo de Mockups 3D?',
-    a: 'Con un clic genera una lámina comercial en alta resolución (1800×1200 px) que incluye el mockup fotorrealista, código único de aprobación, medidas reales en cm, color del soporte, técnica sugerida, miniatura del arte plano y recuadro de conformidad lista para enviar por WhatsApp antes de imprimir.'
+    q: '¿Para qué sirve la Ficha de Aprobación de Cliente en los Mockups?',
+    a: 'Con un solo clic creas una lámina profesional lista para enviar por WhatsApp antes de estampar. Muestra cómo quedará el diseño en la prenda o taza, las medidas reales en centímetros y un código de pedido para evitar malentendidos con tu cliente.'
+  },
+  {
+    q: '¿Necesito instalar algún programa o pagar suscripción para usar la app?',
+    a: 'No. Funciona gratis y directo desde tu navegador, sin instalaciones ni registros complicados. Solo sube tu imagen y empieza a preparar tus archivos para estampar.'
   }
 ];
 
@@ -193,9 +200,15 @@ export default function LandingPage({
             <a href="#mockups" className="transition hover:text-emerald-400">
               Mockups 3D
             </a>
-            <a href="#tarifas" className="transition hover:text-emerald-400">
-              Calculadora DTF
-            </a>
+            {SHOW_DTF_PRICING_CALCULATOR ? (
+              <a href="#tarifas" className="transition hover:text-emerald-400">
+                Calculadora DTF
+              </a>
+            ) : (
+              <a href="#taller" className="transition hover:text-emerald-400">
+                Para tu Taller
+              </a>
+            )}
             <a href="#flujo" className="transition hover:text-emerald-400">
               Flujo de Taller
             </a>
@@ -571,155 +584,235 @@ export default function LandingPage({
       </section>
 
       {/* ====================================================================
-          5. CALCULADORA INTERACTIVA DE METROS DTF Y DESCUENTOS POR VOLUMEN
+          5. CALCULADORA INTERACTIVA DE METROS DTF (OCULTA HASTA INTEGRAR PAGOS)
+             O SECCIÓN DE BENEFICIOS Y CTA PARA TALLERES DE ESTAMPADO
       ==================================================================== */}
-      <section id="tarifas" className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
-        <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12">
-          <div className="space-y-4 lg:col-span-5">
-            <span className="text-xs font-bold uppercase tracking-widest text-emerald-400">
-              Cotización comercial instantánea
-            </span>
-            <h2 className="text-2xl font-black tracking-tight text-white sm:text-4xl">
-              Calcula tus metros DTF con descuentos automáticos por volumen
-            </h2>
-            <p className="text-sm leading-relaxed text-stone-300">
-              Usa el mismo motor de tarifas del Creador de Metros ([58–60 cm] a 300 DPI). Simula tu
-              pedido con tramos de descuento automático en{' '}
-              <strong className="text-emerald-300">+3 m (-8%)</strong>,{' '}
-              <strong className="text-emerald-300">+5 m (-15%)</strong> y{' '}
-              <strong className="text-emerald-300">+10 m (-22%)</strong>.
-            </p>
-            <div className="space-y-2 pt-2 text-xs text-stone-300">
-              <div className="flex items-center gap-2">
-                <Check className="h-4 w-4 text-emerald-400" />
-                <span>Exportación streaming por franjas hasta 2.5 m a 300 DPI</span>
+      {SHOW_DTF_PRICING_CALCULATOR ? (
+        <section id="tarifas" className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
+          <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12">
+            <div className="space-y-4 lg:col-span-5">
+              <span className="text-xs font-bold uppercase tracking-widest text-emerald-400">
+                Cotización comercial instantánea
+              </span>
+              <h2 className="text-2xl font-black tracking-tight text-white sm:text-4xl">
+                Calcula tus metros DTF con descuentos automáticos por volumen
+              </h2>
+              <p className="text-sm leading-relaxed text-stone-300">
+                Usa el mismo motor de tarifas del Creador de Metros ([58–60 cm] a 300 DPI). Simula tu
+                pedido con tramos de descuento automático en{' '}
+                <strong className="text-emerald-300">+3 m (-8%)</strong>,{' '}
+                <strong className="text-emerald-300">+5 m (-15%)</strong> y{' '}
+                <strong className="text-emerald-300">+10 m (-22%)</strong>.
+              </p>
+              <div className="space-y-2 pt-2 text-xs text-stone-300">
+                <div className="flex items-center gap-2">
+                  <Check className="h-4 w-4 text-emerald-400" />
+                  <span>Exportación streaming por franjas hasta 2.5 m a 300 DPI</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Check className="h-4 w-4 text-emerald-400" />
+                  <span>División automática en tramos de 1 metro (100 cm)</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Check className="h-4 w-4 text-emerald-400" />
+                  <span>Envío directo por WhatsApp Business, Webhook API o paquete JSON + PNG</span>
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <Check className="h-4 w-4 text-emerald-400" />
-                <span>División automática en tramos de 1 metro (100 cm)</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Check className="h-4 w-4 text-emerald-400" />
-                <span>Envío directo por WhatsApp Business, Webhook API o paquete JSON + PNG</span>
+            </div>
+
+            <div className="rounded-3xl border border-stone-800 bg-stone-900/90 p-6 shadow-2xl lg:col-span-7">
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                <div className="space-y-4">
+                  <div>
+                    <div className="mb-1 flex justify-between text-xs">
+                      <span className="font-semibold text-stone-300">Metros lineales (58 cm)</span>
+                      <span className="font-mono font-bold text-emerald-400">
+                        {calcMeters.toFixed(2)} m
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0.5"
+                      max="15"
+                      step="0.25"
+                      value={calcMeters}
+                      onChange={(e) => setCalcMeters(Number(e.target.value))}
+                      className="w-full accent-emerald-400"
+                    />
+                    <div className="mt-1 flex justify-between font-mono text-[10px] text-stone-500">
+                      <span>0.5 m</span>
+                      <span>3 m (-8%)</span>
+                      <span>5 m (-15%)</span>
+                      <span>10 m+ (-22%)</span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5 text-xs">
+                    <label className="text-stone-300">
+                      <span className="mb-1 block text-[11px] text-stone-400">Tarifa base (€/m)</span>
+                      <input
+                        type="number"
+                        min="1"
+                        max="100"
+                        step="0.5"
+                        value={calcBasePrice}
+                        onChange={(e) => setCalcBasePrice(Math.max(1, Number(e.target.value) || 12.5))}
+                        className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-2 font-mono text-white"
+                      />
+                    </label>
+                    <label className="text-stone-300">
+                      <span className="mb-1 block text-[11px] text-stone-400">Facturación</span>
+                      <select
+                        value={calcBillingMode}
+                        onChange={(e) => setCalcBillingMode(e.target.value)}
+                        className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2 py-2 text-white"
+                      >
+                        <option value="exact">Exacto por cm</option>
+                        <option value="half-meter">Tramos 0.5 m</option>
+                        <option value="full-meter">Metros enteros</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <label className="flex cursor-pointer items-center justify-between rounded-xl border border-stone-800 bg-stone-950 px-3 py-2.5 text-xs text-stone-200">
+                    <span>Producción Exprés 24h (+20%)</span>
+                    <input
+                      type="checkbox"
+                      checked={calcUrgent}
+                      onChange={(e) => setCalcUrgent(e.target.checked)}
+                      className="h-4 w-4 accent-amber-400"
+                    />
+                  </label>
+                </div>
+
+                {/* Resumen del presupuesto calculado */}
+                <div className="flex flex-col justify-between rounded-2xl border border-stone-800 bg-stone-950 p-4 text-xs">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-stone-200">Presupuesto Estimado</span>
+                      <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                        {liveQuote.tierLabel}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-stone-400">
+                      <span>Metros facturables:</span>
+                      <span className="font-mono text-stone-200">
+                        {liveQuote.billableMeters.toFixed(2)} m × {liveQuote.unitPricePerMeter.toFixed(2)} €
+                      </span>
+                    </div>
+                    {liveQuote.discountAmount > 0 && (
+                      <div className="flex justify-between text-emerald-400">
+                        <span>Ahorro por volumen:</span>
+                        <span className="font-mono">-{liveQuote.discountAmount.toFixed(2)} €</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between text-stone-400">
+                      <span>Base imponible:</span>
+                      <span className="font-mono">{liveQuote.netTotal.toFixed(2)} €</span>
+                    </div>
+                    <div className="flex justify-between text-stone-400">
+                      <span>IVA (21%):</span>
+                      <span className="font-mono">{liveQuote.taxAmount.toFixed(2)} €</span>
+                    </div>
+                    <div className="flex items-baseline justify-between border-t border-stone-800 pt-2.5">
+                      <span className="font-bold text-white">TOTAL ESTIMADO:</span>
+                      <span className="font-mono text-2xl font-black text-amber-300">
+                        {liveQuote.total.toFixed(2)} €
+                      </span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onEnterStudio('gangsheet')}
+                    className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-xs font-extrabold text-stone-950 transition hover:bg-emerald-400 cursor-pointer"
+                  >
+                    <span>Armar este rollo en Plancha DTF</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-
-          <div className="rounded-3xl border border-stone-800 bg-stone-900/90 p-6 shadow-2xl lg:col-span-7">
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-              <div className="space-y-4">
-                <div>
-                  <div className="mb-1 flex justify-between text-xs">
-                    <span className="font-semibold text-stone-300">Metros lineales (58 cm)</span>
-                    <span className="font-mono font-bold text-emerald-400">
-                      {calcMeters.toFixed(2)} m
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0.5"
-                    max="15"
-                    step="0.25"
-                    value={calcMeters}
-                    onChange={(e) => setCalcMeters(Number(e.target.value))}
-                    className="w-full accent-emerald-400"
-                  />
-                  <div className="mt-1 flex justify-between font-mono text-[10px] text-stone-500">
-                    <span>0.5 m</span>
-                    <span>3 m (-8%)</span>
-                    <span>5 m (-15%)</span>
-                    <span>10 m+ (-22%)</span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5 text-xs">
-                  <label className="text-stone-300">
-                    <span className="mb-1 block text-[11px] text-stone-400">Tarifa base (€/m)</span>
-                    <input
-                      type="number"
-                      min="1"
-                      max="100"
-                      step="0.5"
-                      value={calcBasePrice}
-                      onChange={(e) => setCalcBasePrice(Math.max(1, Number(e.target.value) || 12.5))}
-                      className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-2 font-mono text-white"
-                    />
-                  </label>
-                  <label className="text-stone-300">
-                    <span className="mb-1 block text-[11px] text-stone-400">Facturación</span>
-                    <select
-                      value={calcBillingMode}
-                      onChange={(e) => setCalcBillingMode(e.target.value)}
-                      className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2 py-2 text-white"
-                    >
-                      <option value="exact">Exacto por cm</option>
-                      <option value="half-meter">Tramos 0.5 m</option>
-                      <option value="full-meter">Metros enteros</option>
-                    </select>
-                  </label>
-                </div>
-
-                <label className="flex cursor-pointer items-center justify-between rounded-xl border border-stone-800 bg-stone-950 px-3 py-2.5 text-xs text-stone-200">
-                  <span>Producción Exprés 24h (+20%)</span>
-                  <input
-                    type="checkbox"
-                    checked={calcUrgent}
-                    onChange={(e) => setCalcUrgent(e.target.checked)}
-                    className="h-4 w-4 accent-amber-400"
-                  />
-                </label>
-              </div>
-
-              {/* Resumen del presupuesto calculado */}
-              <div className="flex flex-col justify-between rounded-2xl border border-stone-800 bg-stone-950 p-4 text-xs">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-stone-200">Presupuesto Estimado</span>
-                    <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
-                      {liveQuote.tierLabel}
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-stone-400">
-                    <span>Metros facturables:</span>
-                    <span className="font-mono text-stone-200">
-                      {liveQuote.billableMeters.toFixed(2)} m × {liveQuote.unitPricePerMeter.toFixed(2)} €
-                    </span>
-                  </div>
-                  {liveQuote.discountAmount > 0 && (
-                    <div className="flex justify-between text-emerald-400">
-                      <span>Ahorro por volumen:</span>
-                      <span className="font-mono">-{liveQuote.discountAmount.toFixed(2)} €</span>
-                    </div>
-                  )}
-                  <div className="flex justify-between text-stone-400">
-                    <span>Base imponible:</span>
-                    <span className="font-mono">{liveQuote.netTotal.toFixed(2)} €</span>
-                  </div>
-                  <div className="flex justify-between text-stone-400">
-                    <span>IVA (21%):</span>
-                    <span className="font-mono">{liveQuote.taxAmount.toFixed(2)} €</span>
-                  </div>
-                  <div className="flex items-baseline justify-between border-t border-stone-800 pt-2.5">
-                    <span className="font-bold text-white">TOTAL ESTIMADO:</span>
-                    <span className="font-mono text-2xl font-black text-amber-300">
-                      {liveQuote.total.toFixed(2)} €
-                    </span>
-                  </div>
-                </div>
-
+        </section>
+      ) : (
+        <section id="taller" className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
+          <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12">
+            <div className="space-y-5 lg:col-span-5">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Hecho para estampadores</span>
+              </span>
+              <h2 className="text-2xl font-black tracking-tight text-white sm:text-4xl">
+                Menos tiempo editando archivos, más tiempo estampando
+              </h2>
+              <p className="text-sm leading-relaxed text-stone-300">
+                Ya sea que trabajes con <strong className="text-white">DTF, sublimación, serigrafía o vinilo</strong>,
+                aquí tienes todo en un solo lugar para arreglar los archivos que mandan tus clientes sin depender de
+                programas pesados ni suscripciones mensuales.
+              </p>
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => onEnterStudio('bg')}
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-3 text-xs font-extrabold text-stone-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400 cursor-pointer"
+                >
+                  <Zap className="h-4 w-4" />
+                  <span>Empezar gratis ahora</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
                 <button
                   type="button"
                   onClick={() => onEnterStudio('gangsheet')}
-                  className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-xs font-extrabold text-stone-950 transition hover:bg-emerald-400 cursor-pointer"
+                  className="inline-flex items-center gap-2 rounded-xl border border-stone-700 bg-stone-900 px-4 py-3 text-xs font-bold text-stone-200 transition hover:border-emerald-500/50 hover:bg-stone-800 cursor-pointer"
                 >
-                  <span>Armar este rollo en Plancha DTF</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <Ruler className="h-4 w-4 text-emerald-400" />
+                  <span>Armar mi plancha DTF</span>
                 </button>
               </div>
             </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:col-span-7">
+              {[
+                {
+                  icon: Eraser,
+                  title: 'Contornos limpios sin halos',
+                  text: 'Quita fondos y limpia automáticamente el borde para que no aparezcan líneas blancas al estampar en prendas oscuras.'
+                },
+                {
+                  icon: Ruler,
+                  title: 'Aprovecha cada centímetro',
+                  text: 'Acomoda varios diseños y repeticiones en tu plancha de 58 o 60 cm y evita desperdiciar material en cada bajada.'
+                },
+                {
+                  icon: CheckCircle2,
+                  title: 'Aprueba antes de planchar',
+                  text: 'Muestra cómo queda el arte en camisetas, gorras o tazas 360° y manda la ficha por WhatsApp para que tu cliente dé el visto bueno.'
+                },
+                {
+                  icon: ShieldCheck,
+                  title: '100% gratis y sin instalaciones',
+                  text: 'Ábrelo desde cualquier navegador, sube tus archivos con total privacidad y descárgalos al tamaño exacto listos para imprimir.'
+                }
+              ].map((benefit) => {
+                const Icon = benefit.icon;
+                return (
+                  <div
+                    key={benefit.title}
+                    className="rounded-2xl border border-stone-800 bg-stone-900/80 p-5 space-y-2.5 transition hover:border-emerald-500/40"
+                  >
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+                      <Icon className="h-5 w-5" />
+                    </div>
+                    <h3 className="text-sm font-extrabold text-white">{benefit.title}</h3>
+                    <p className="text-xs leading-relaxed text-stone-400">{benefit.text}</p>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* ====================================================================
           6. FLUJO EN 3 PASOS + GARANTÍAS DE TALLER
@@ -772,15 +865,15 @@ export default function LandingPage({
       </section>
 
       {/* ====================================================================
-          7. PREGUNTAS FRECUENTES (FAQ TÉCNICAS)
+          7. PREGUNTAS FRECUENTES (FAQ)
       ==================================================================== */}
       <section id="faq" className="mx-auto max-w-4xl px-4 py-16 sm:px-6 lg:px-8">
         <div className="mb-8 text-center">
           <span className="text-xs font-bold uppercase tracking-widest text-emerald-400">
-            Preguntas técnicas frecuentes
+            Preguntas frecuentes
           </span>
           <h2 className="mt-2 text-2xl font-black text-white sm:text-3xl">
-            Dudas reales de producción en taller
+            Respuestas rápidas para tu día a día en el taller
           </h2>
         </div>
 
