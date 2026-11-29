@@ -3,9 +3,11 @@ import {
   Columns,
   Download,
   FileCheck2,
+  ImagePlus,
   Palette,
   RotateCcw,
   Shirt,
+  Trash2,
   Undo2,
   Upload
 } from 'lucide-react';
@@ -67,7 +69,7 @@ const shadeHexColor = (hex, percent) => {
  * 2. `lumMap`: mapa de luminancia normalizado (pliegues, costuras, textura de algodón/lona, sombras 3D)
  * 3. `bbox`: rectángulo físico real del producto dentro de la fotografía
  */
-const buildPhotorealisticTemplateData = (img, productId) => {
+const buildPhotorealisticTemplateData = (img, productId, isCustomPhoto = false) => {
   const maxDim = 960;
   const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height));
   const w = Math.max(64, Math.round((img.naturalWidth || img.width) * scale));
@@ -99,9 +101,24 @@ const buildPhotorealisticTemplateData = (img, productId) => {
       const r = rawData[idx];
       const g = rawData[idx + 1];
       const b = rawData[idx + 2];
+      const a = rawData[idx + 3];
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
 
-      // El fondo de estudio es gris carbón oscuro (~17..42). Cualquier píxel > 52 pertenece al producto.
+      if (isCustomPhoto) {
+        // En fotografías propias del usuario (prendas negras, de color o con fondo claro/oscuro),
+        // preservamos el color real de la foto y usamos su canal alfa para permitir estampar SIEMPRE por encima.
+        alphaMap[p] = a;
+        lumMap[p] = Math.max(0.1, Math.min(1.12, lum / 236));
+        if (a > 40) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+        continue;
+      }
+
+      // El fondo de estudio oficial es gris carbón oscuro (~17..42). Cualquier píxel > 52 pertenece al producto blanco.
       let maskAlpha = Math.max(0, Math.min(255, Math.round((lum - 46) * 5.2)));
 
       // En el Termo, preservar intactos el tapón negro mate y el anillo de acero inoxidable superior (ny < 0.252)
@@ -128,15 +145,16 @@ const buildPhotorealisticTemplateData = (img, productId) => {
   }
 
   if (maxX <= minX || maxY <= minY) {
-    minX = Math.round(w * 0.2);
-    maxX = Math.round(w * 0.8);
-    minY = Math.round(h * 0.15);
-    maxY = Math.round(h * 0.85);
+    minX = Math.round(w * 0.1);
+    maxX = Math.round(w * 0.9);
+    minY = Math.round(h * 0.1);
+    maxY = Math.round(h * 0.9);
   }
 
   return {
     width: w,
     height: h,
+    isCustomPhoto,
     rawData,
     alphaMap,
     lumMap,
@@ -380,70 +398,106 @@ const renderPhotorealisticProductScene = (
       : { r: 0, g: 0, b: 0, replaceBg: false };
 
   const totalPixels = tw * th;
-  for (let p = 0; p < totalPixels; p++) {
-    const idx = p * 4;
-    const origR = rawData[idx];
-    const origG = rawData[idx + 1];
-    const origB = rawData[idx + 2];
-    const maskA = alphaMap[p];
+  if (template.isCustomPhoto) {
+    // Modo Foto de Prenda Propia: respeta la fotografía original (negra, color o blanca)
+    // y coloca SIEMPRE el diseño del usuario POR ENCIMA con fusión suave de iluminación/pliegues.
+    for (let p = 0; p < totalPixels; p++) {
+      const idx = p * 4;
+      const origR = rawData[idx];
+      const origG = rawData[idx + 1];
+      const origB = rawData[idx + 2];
+      const origA = rawData[idx + 3];
 
-    if (maskA === 0) {
-      if (bgTint.replaceBg && origR < 55 && origG < 55 && origB < 58) {
-        // Adaptar suavemente el fondo del estudio conservando la sombra proyectada en el suelo
-        const bgShadowFactor = Math.max(0.55, Math.min(1, (origR + 12) / 38));
-        dst[idx] = Math.round(bgTint.r * bgShadowFactor);
-        dst[idx + 1] = Math.round(bgTint.g * bgShadowFactor);
-        dst[idx + 2] = Math.round(bgTint.b * bgShadowFactor);
+      if (artPixels && origA > 20) {
+        const aA = artPixels[idx + 3];
+        if (aA > 0) {
+          const aNorm = aA / 255;
+          const lum = lumMap[p];
+          // Sombreado sutil de pliegues sin oscurecer el diseño sobre prendas negras
+          const foldMod = 0.84 + 0.16 * Math.min(1.1, lum / 0.65);
+          const artR = Math.min(255, artPixels[idx] * foldMod + glossBoost * 0.35);
+          const artG = Math.min(255, artPixels[idx + 1] * foldMod + glossBoost * 0.35);
+          const artB = Math.min(255, artPixels[idx + 2] * foldMod + glossBoost * 0.35);
+
+          dst[idx] = Math.round(origR * (1 - aNorm) + artR * aNorm);
+          dst[idx + 1] = Math.round(origG * (1 - aNorm) + artG * aNorm);
+          dst[idx + 2] = Math.round(origB * (1 - aNorm) + artB * aNorm);
+          dst[idx + 3] = 255;
+          continue;
+        }
+      }
+
+      dst[idx] = origR;
+      dst[idx + 1] = origG;
+      dst[idx + 2] = origB;
+      dst[idx + 3] = origA;
+    }
+  } else {
+    for (let p = 0; p < totalPixels; p++) {
+      const idx = p * 4;
+      const origR = rawData[idx];
+      const origG = rawData[idx + 1];
+      const origB = rawData[idx + 2];
+      const maskA = alphaMap[p];
+
+      if (maskA === 0) {
+        if (bgTint.replaceBg && origR < 55 && origG < 55 && origB < 58) {
+          // Adaptar suavemente el fondo del estudio conservando la sombra proyectada en el suelo
+          const bgShadowFactor = Math.max(0.55, Math.min(1, (origR + 12) / 38));
+          dst[idx] = Math.round(bgTint.r * bgShadowFactor);
+          dst[idx + 1] = Math.round(bgTint.g * bgShadowFactor);
+          dst[idx + 2] = Math.round(bgTint.b * bgShadowFactor);
+        } else {
+          dst[idx] = origR;
+          dst[idx + 1] = origG;
+          dst[idx + 2] = origB;
+        }
+        dst[idx + 3] = 255;
+        continue;
+      }
+
+      const lum = lumMap[p]; // ~0.35 en pliegues profundos .. ~1.0 en crestas iluminadas
+
+      // Color base de la tela/superficie en este píxel
+      let baseR = targetRgb.r;
+      let baseG = targetRgb.g;
+      let baseB = targetRgb.b;
+
+      // Mezclar con el diseño del usuario si cae sobre este píxel del producto
+      let artAlphaNorm = 0;
+      if (artPixels) {
+        const aA = artPixels[idx + 3];
+        if (aA > 0) {
+          artAlphaNorm = aA / 255;
+          baseR = baseR * (1 - artAlphaNorm) + artPixels[idx] * artAlphaNorm;
+          baseG = baseG * (1 - artAlphaNorm) + artPixels[idx + 1] * artAlphaNorm;
+          baseB = baseB * (1 - artAlphaNorm) + artPixels[idx + 2] * artAlphaNorm;
+        }
+      }
+
+      // Aplicar sombreado fotográfico real (pliegues, costuras, textura de algodón/lona)
+      // En zonas con diseño estampado, las sombras de los pliegues penetran un 82% para que el estampado siga cada arruga
+      const shadowMultiplier = artAlphaNorm > 0 ? 0.18 + 0.82 * Math.min(1.06, lum) : Math.min(1.05, lum);
+      const foldHighlight =
+        Math.max(0, lum - 0.72) *
+        (artAlphaNorm > 0 ? darkGarmentHighlightBoost * 0.45 + glossBoost : darkGarmentHighlightBoost + glossBoost);
+
+      const shadedR = Math.min(255, Math.max(0, baseR * shadowMultiplier + foldHighlight));
+      const shadedG = Math.min(255, Math.max(0, baseG * shadowMultiplier + foldHighlight));
+      const shadedB = Math.min(255, Math.max(0, baseB * shadowMultiplier + foldHighlight));
+
+      if (maskA >= 250) {
+        dst[idx] = Math.round(shadedR);
+        dst[idx + 1] = Math.round(shadedG);
+        dst[idx + 2] = Math.round(shadedB);
       } else {
-        dst[idx] = origR;
-        dst[idx + 1] = origG;
-        dst[idx + 2] = origB;
+        const m = maskA / 255;
+        dst[idx] = Math.round(origR * (1 - m) + shadedR * m);
+        dst[idx + 1] = Math.round(origG * (1 - m) + shadedG * m);
+        dst[idx + 2] = Math.round(origB * (1 - m) + shadedB * m);
       }
       dst[idx + 3] = 255;
-      continue;
     }
-
-    const lum = lumMap[p]; // ~0.35 en pliegues profundos .. ~1.0 en crestas iluminadas
-
-    // Color base de la tela/superficie en este píxel
-    let baseR = targetRgb.r;
-    let baseG = targetRgb.g;
-    let baseB = targetRgb.b;
-
-    // Mezclar con el diseño del usuario si cae sobre este píxel del producto
-    let artAlphaNorm = 0;
-    if (artPixels) {
-      const aA = artPixels[idx + 3];
-      if (aA > 0) {
-        artAlphaNorm = aA / 255;
-        baseR = baseR * (1 - artAlphaNorm) + artPixels[idx] * artAlphaNorm;
-        baseG = baseG * (1 - artAlphaNorm) + artPixels[idx + 1] * artAlphaNorm;
-        baseB = baseB * (1 - artAlphaNorm) + artPixels[idx + 2] * artAlphaNorm;
-      }
-    }
-
-    // Aplicar sombreado fotográfico real (pliegues, costuras, textura de algodón/lona)
-    // En zonas con diseño estampado, las sombras de los pliegues penetran un 82% para que el estampado siga cada arruga
-    const shadowMultiplier = artAlphaNorm > 0 ? 0.18 + 0.82 * Math.min(1.06, lum) : Math.min(1.05, lum);
-    const foldHighlight =
-      Math.max(0, lum - 0.72) *
-      (artAlphaNorm > 0 ? darkGarmentHighlightBoost * 0.45 + glossBoost : darkGarmentHighlightBoost + glossBoost);
-
-    const shadedR = Math.min(255, Math.max(0, baseR * shadowMultiplier + foldHighlight));
-    const shadedG = Math.min(255, Math.max(0, baseG * shadowMultiplier + foldHighlight));
-    const shadedB = Math.min(255, Math.max(0, baseB * shadowMultiplier + foldHighlight));
-
-    if (maskA >= 250) {
-      dst[idx] = Math.round(shadedR);
-      dst[idx + 1] = Math.round(shadedG);
-      dst[idx + 2] = Math.round(shadedB);
-    } else {
-      const m = maskA / 255;
-      dst[idx] = Math.round(origR * (1 - m) + shadedR * m);
-      dst[idx + 1] = Math.round(origG * (1 - m) + shadedG * m);
-      dst[idx + 2] = Math.round(origB * (1 - m) + shadedB * m);
-    }
-    dst[idx + 3] = 255;
   }
 
   outCtx.putImageData(outImg, 0, 0);
@@ -800,6 +854,10 @@ export default function MockupStudio({
   const [photoTemplate, setPhotoTemplate] = useState(null);
   const [customPhotoUrl, setCustomPhotoUrl] = useState(null);
 
+  // Galería de diseños ya listos subidos directamente dentro del Estudio de Mockups
+  const [readyDesigns, setReadyDesigns] = useState([]); // [{ id, name, canvas, dataUrl, width, height }]
+  const [activeArtworkId, setActiveArtworkId] = useState('studio'); // 'studio' | readyDesign.id
+
   const [clientName, setClientName] = useState('');
   const [customNotes, setCustomNotes] = useState('');
 
@@ -831,13 +889,14 @@ export default function MockupStudio({
 
   // Cargar y procesar la fotografía real de estudio para el soporte seleccionado
   useEffect(() => {
+    const isCustom = Boolean(customPhotoUrl);
     const assetUrl = customPhotoUrl || PHOTO_ASSET_URLS[selectedProductId];
     if (!assetUrl) {
       setPhotoTemplate(null);
       return;
     }
 
-    const cacheKey = `${selectedProductId}::${assetUrl}`;
+    const cacheKey = `${selectedProductId}::${isCustom ? 'custom' : 'official'}::${assetUrl}`;
     if (processedPhotoCache.has(cacheKey)) {
       setPhotoTemplate(processedPhotoCache.get(cacheKey));
       return;
@@ -848,7 +907,7 @@ export default function MockupStudio({
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       if (cancelled) return;
-      const tpl = buildPhotorealisticTemplateData(img, selectedProductId);
+      const tpl = buildPhotorealisticTemplateData(img, selectedProductId, isCustom);
       processedPhotoCache.set(cacheKey, tpl);
       setPhotoTemplate(tpl);
     };
@@ -867,20 +926,100 @@ export default function MockupStudio({
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         setCustomPhotoUrl(reader.result);
-        showToast('Fotografía de producto propia cargada en el motor Smart-Mockup.');
+        showToast('Prenda / producto propio cargado. Tu diseño se estampará por encima.');
       }
     };
     reader.readAsDataURL(file);
     e.target.value = '';
   };
 
+  // Subir uno o varios diseños ya listos (PNG transparente / JPG / WebP) directamente para probar sobre prendas
+  const handleUploadReadyDesigns = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+
+    try {
+      const loaded = await Promise.all(
+        files.map(
+          (file) =>
+            new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => {
+                const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+                const img = new Image();
+                img.onload = () => {
+                  const maxDim = 2200;
+                  const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+                  const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+                  const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+                  const c = document.createElement('canvas');
+                  c.width = w;
+                  c.height = h;
+                  const ctx = c.getContext('2d');
+                  if (ctx) ctx.drawImage(img, 0, 0, w, h);
+                  resolve({
+                    id: `ready-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                    name: file.name.replace(/\.[^/.]+$/, ''),
+                    canvas: c,
+                    dataUrl,
+                    width: w,
+                    height: h
+                  });
+                };
+                img.onerror = () => reject(new Error(`No se pudo leer ${file.name}`));
+                img.src = dataUrl;
+              };
+              reader.onerror = () => reject(new Error(`Error leyendo ${file.name}`));
+              reader.readAsDataURL(file);
+            })
+        )
+      );
+
+      setReadyDesigns((prev) => [...loaded, ...prev]);
+      if (loaded[0]) {
+        setActiveArtworkId(loaded[0].id);
+        showToast(
+          loaded.length === 1
+            ? `Diseño listo "${loaded[0].name}" cargado sobre el mockup.`
+            : `${loaded.length} diseños listos cargados para probar sobre prendas.`
+        );
+      }
+    } catch (err) {
+      showToast(err.message || 'No se pudo cargar el diseño listo.', 'error');
+    }
+  };
+
+  const studioArtCanvas = useMemo(() => imageDataToCanvas(currentImageData), [currentImageData]);
+  const studioArtDataUrl = useMemo(
+    () => (studioArtCanvas ? studioArtCanvas.toDataURL('image/png') : ''),
+    [studioArtCanvas]
+  );
+
+  const activeReadyDesign = useMemo(
+    () => readyDesigns.find((d) => d.id === activeArtworkId) || null,
+    [readyDesigns, activeArtworkId]
+  );
+
+  const artCanvas = activeReadyDesign ? activeReadyDesign.canvas : studioArtCanvas;
+  const effectiveDesignName = activeReadyDesign ? activeReadyDesign.name : activeDesignName;
+  const effectiveArtWidthCm = activeReadyDesign ? product.zones[0].recommendedWidthCm : printWidthCm;
+  const effectiveArtHeightCm = activeReadyDesign
+    ? Number(
+        (
+          (product.zones[0].recommendedWidthCm * activeReadyDesign.height) /
+          Math.max(1, activeReadyDesign.width)
+        ).toFixed(2)
+      )
+    : printHeightCm;
+
   const placement = useMemo(
     () =>
       calculateArtworkPlacementOnProduct({
         productId: selectedProductId,
         zoneId: selectedZoneId,
-        artworkWidthCm: printWidthCm,
-        artworkHeightCm: printHeightCm,
+        artworkWidthCm: effectiveArtWidthCm,
+        artworkHeightCm: effectiveArtHeightCm,
         offsetXPercent,
         offsetYPercent,
         scaleMultiplier,
@@ -889,16 +1028,14 @@ export default function MockupStudio({
     [
       selectedProductId,
       selectedZoneId,
-      printWidthCm,
-      printHeightCm,
+      effectiveArtWidthCm,
+      effectiveArtHeightCm,
       offsetXPercent,
       offsetYPercent,
       scaleMultiplier,
       useZoneRecommendedSize
     ]
   );
-
-  const artCanvas = useMemo(() => imageDataToCanvas(currentImageData), [currentImageData]);
 
   // Renderizado unificado de la escena (Fotografía Real de Estudio o Taza 3D con Asa Orbital)
   const renderMockupScene = useCallback(
@@ -1031,7 +1168,7 @@ export default function MockupStudio({
     const url = out.toDataURL('image/png');
     const link = document.createElement('a');
     link.href = url;
-    link.download = `mockup_${selectedProductId}_${activeDesignName.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.png`;
+    link.download = `mockup_${selectedProductId}_${effectiveDesignName.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.png`;
     link.click();
     showToast(
       `Mockup Fotorrealista HD exportado (${product.name} · ${placement.effectiveWidthCm}×${placement.effectiveHeightCm} cm)`
@@ -1040,7 +1177,7 @@ export default function MockupStudio({
 
   const handleDownloadApprovalSheet = () => {
     const meta = buildClientApprovalSheetMetadata({
-      projectName: activeDesignName,
+      projectName: effectiveDesignName,
       productId: selectedProductId,
       zoneId: selectedZoneId,
       artworkWidthCm: placement.effectiveWidthCm,
@@ -1226,8 +1363,20 @@ export default function MockupStudio({
           </div>
         </div>
 
-        {/* Acciones de Exportación (Mockup Limpio + Ficha de Aprobación para Cliente) */}
+        {/* Acciones de Subida Rápida y Exportación (Mockup Limpio + Ficha de Aprobación para Cliente) */}
         <div className="flex items-center gap-2">
+          <label className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center gap-1.5 shadow transition cursor-pointer">
+            <ImagePlus className="w-3.5 h-3.5" />
+            <span>Subir Diseño Listo</span>
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              multiple
+              onChange={handleUploadReadyDesigns}
+              className="sr-only"
+            />
+          </label>
+
           <button
             type="button"
             onClick={handleDownloadMockupPng}
@@ -1252,6 +1401,84 @@ export default function MockupStudio({
       <div className="flex-1 flex overflow-hidden">
         {/* SIDEBAR IZQUIERDO DE CONTROLES DEL MOCKUP */}
         <aside className="w-80 xl:w-[350px] bg-stone-900 border-r border-stone-800 p-4 overflow-y-auto space-y-4 shrink-0">
+          {/* 0. Diseño a Estampar (Diseño del Estudio o Subir Diseños ya Listos para probar) */}
+          <div className="bg-stone-950 border border-stone-800 rounded-xl p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-stone-200 flex items-center gap-1.5">
+                <ImagePlus className="w-3.5 h-3.5 text-indigo-400" />
+                Diseño a Estampar
+              </span>
+              <span className="text-[10px] text-stone-400 truncate max-w-[130px]" title={effectiveDesignName}>
+                {effectiveDesignName}
+              </span>
+            </div>
+
+            <label className="w-full py-2 px-3 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-xs font-bold text-indigo-200 flex items-center justify-center gap-2 cursor-pointer transition">
+              <Upload className="w-3.5 h-3.5 text-indigo-300" />
+              <span>Subir Diseños Listos (.PNG / .WebP)</span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                multiple
+                onChange={handleUploadReadyDesigns}
+                className="sr-only"
+              />
+            </label>
+
+            {/* Tira de miniaturas para alternar con 1 clic entre el diseño del Estudio y los diseños subidos */}
+            <div className="grid grid-cols-4 gap-1.5 pt-0.5">
+              <button
+                type="button"
+                onClick={() => setActiveArtworkId('studio')}
+                title={`Diseño actual del Estudio (${activeDesignName})`}
+                className={`relative aspect-square rounded-lg border p-1 overflow-hidden flex items-center justify-center bg-stone-900 transition cursor-pointer ${
+                  activeArtworkId === 'studio'
+                    ? 'border-emerald-400 ring-1 ring-emerald-400/50'
+                    : 'border-stone-800 hover:border-stone-600'
+                }`}
+              >
+                {studioArtDataUrl && (
+                  <img src={studioArtDataUrl} alt="Estudio" className="max-w-full max-h-full object-contain" />
+                )}
+                <span className="absolute bottom-0 inset-x-0 bg-stone-950/85 text-[8px] font-bold text-emerald-300 text-center py-0.5">
+                  Estudio
+                </span>
+              </button>
+
+              {readyDesigns.map((design) => (
+                <div
+                  key={design.id}
+                  className={`group relative aspect-square rounded-lg border p-1 overflow-hidden flex items-center justify-center bg-stone-900 transition ${
+                    activeArtworkId === design.id
+                      ? 'border-indigo-400 ring-1 ring-indigo-400/50'
+                      : 'border-stone-800 hover:border-stone-600'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setActiveArtworkId(design.id)}
+                    title={`Probar "${design.name}" sobre el soporte`}
+                    className="w-full h-full flex items-center justify-center cursor-pointer"
+                  >
+                    <img src={design.dataUrl} alt={design.name} className="max-w-full max-h-full object-contain" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      setReadyDesigns((prev) => prev.filter((item) => item.id !== design.id));
+                      if (activeArtworkId === design.id) setActiveArtworkId('studio');
+                    }}
+                    title="Quitar diseño de la lista"
+                    className="absolute top-0.5 right-0.5 hidden group-hover:flex p-0.5 rounded bg-stone-950/90 text-stone-300 hover:text-red-400 cursor-pointer"
+                  >
+                    <Trash2 className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
           {/* 1. Ubicación / Zona Precalibrada sobre el Soporte */}
           <div className="bg-stone-950 border border-stone-800 rounded-xl p-3.5 space-y-2.5">
             <div className="flex items-center justify-between">
