@@ -45,18 +45,37 @@ const applyMorphologicalChoke = (dst, w, h, choke) => {
   for (let step = 0; step < choke; step++) {
     const nextAlpha = new Uint8ClampedArray(currentAlpha);
     for (let y = 0; y < h; y++) {
+      const yUp = y > 0 ? (y - 1) * w : y * w;
+      const yMid = y * w;
+      const yDown = y < h - 1 ? (y + 1) * w : y * w;
       for (let x = 0; x < w; x++) {
-        const p = y * w + x;
+        const p = yMid + x;
         const center = currentAlpha[p];
         if (center === 0) continue;
-        const minNeighbor = Math.min(
-          x > 0 ? currentAlpha[p - 1] : center,
-          x < w - 1 ? currentAlpha[p + 1] : center,
-          y > 0 ? currentAlpha[p - w] : center,
-          y < h - 1 ? currentAlpha[p + w] : center
+
+        const xLeft = x > 0 ? x - 1 : x;
+        const xRight = x < w - 1 ? x + 1 : x;
+
+        const minCardinal = Math.min(
+          currentAlpha[yMid + xLeft],
+          currentAlpha[yMid + xRight],
+          currentAlpha[yUp + x],
+          currentAlpha[yDown + x]
         );
-        if (minNeighbor < center) {
-          nextAlpha[p] = Math.round((center + minNeighbor) * 0.35);
+
+        if (minCardinal < center) {
+          // Erosión morfológica limpia: elimina el píxel exterior contaminado sin dejar halos semitransparentes
+          nextAlpha[p] = minCardinal;
+        } else {
+          // Suavizar picos diagonales aislados que tocan transparencia en al menos 2 esquinas
+          let zeroDiags = 0;
+          if (x > 0 && y > 0 && currentAlpha[yUp + xLeft] === 0) zeroDiags++;
+          if (x < w - 1 && y > 0 && currentAlpha[yUp + xRight] === 0) zeroDiags++;
+          if (x > 0 && y < h - 1 && currentAlpha[yDown + xLeft] === 0) zeroDiags++;
+          if (x < w - 1 && y < h - 1 && currentAlpha[yDown + xRight] === 0) zeroDiags++;
+          if (zeroDiags >= 2) {
+            nextAlpha[p] = 0;
+          }
         }
       }
     }
@@ -65,6 +84,204 @@ const applyMorphologicalChoke = (dst, w, h, choke) => {
 
   for (let p = 0; p < w * h; p++) {
     dst[p * 4 + 3] = currentAlpha[p];
+  }
+};
+
+/**
+ * Descontaminación de halo de borde (DTF Defringe / Color Unmixing).
+ * Elimina el halo de antialiasing o compresión JPEG que queda en el contorno al recortar el fondo:
+ * 1) Corta píxeles con alfa residual muy bajo que generan polvo/base blanca indeseada en DTF.
+ * 2) Detecta píxeles de contorno mezclados entre el color interior del sujeto y el color de fondo
+ *    (proyección sobre el segmento FG -> BG) preservando contornos reales de otros colores.
+ * 3) Reemplaza el RGB contaminado por el color puro del sujeto interior.
+ */
+const decontaminateEdgeHalo = (dst, w, h, getBgRgb, { feather = 12, passes = 2 } = {}) => {
+  const totalPixels = w * h;
+  const alphaCutoff = feather === 0 ? 96 : 24;
+
+  // 1. Limpiar alfa residual de borde (evita niebla/polvo de tinta blanca en DTF)
+  for (let p = 0; p < totalPixels; p++) {
+    const aIdx = p * 4 + 3;
+    const a = dst[aIdx];
+    if (a > 0 && a < alphaCutoff) {
+      dst[aIdx] = 0;
+    }
+  }
+
+  const edgeMask = new Uint8Array(totalPixels);
+
+  for (let pass = 0; pass < passes; pass++) {
+    // 2. Clasificar píxeles: 0 = transparente, 1 = contorno exterior, 2 = interior sólido del sujeto
+    for (let y = 0; y < h; y++) {
+      const yUp = y > 0 ? y - 1 : 0;
+      const yDown = y < h - 1 ? y + 1 : h - 1;
+      for (let x = 0; x < w; x++) {
+        const p = y * w + x;
+        const a = dst[p * 4 + 3];
+        if (a === 0) {
+          edgeMask[p] = 0;
+          continue;
+        }
+        if (a < 245) {
+          edgeMask[p] = 1;
+          continue;
+        }
+        // Píxel opaco: es contorno si algún vecino 8-conectado es transparente o muy translúcido
+        let touchesTrans = false;
+        const xLeft = x > 0 ? x - 1 : 0;
+        const xRight = x < w - 1 ? x + 1 : w - 1;
+        for (let ny = yUp; ny <= yDown && !touchesTrans; ny++) {
+          const rowOff = ny * w;
+          for (let nx = xLeft; nx <= xRight; nx++) {
+            if (dst[(rowOff + nx) * 4 + 3] < 128) {
+              touchesTrans = true;
+              break;
+            }
+          }
+        }
+        edgeMask[p] = touchesTrans ? 1 : 2;
+      }
+    }
+
+    let removedAny = false;
+
+    // 3. Descontaminar solo los píxeles de contorno (edgeMask === 1)
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const p = y * w + x;
+        if (edgeMask[p] !== 1) continue;
+
+        const idx = p * 4;
+        const r = dst[idx];
+        const g = dst[idx + 1];
+        const b = dst[idx + 2];
+        const a = dst[idx + 3];
+        const bg = getBgRgb(p);
+
+        // Muestrear color interior puro del sujeto (edgeMask === 2) en radio 2px ponderado por distancia inversa
+        let sumR = 0;
+        let sumG = 0;
+        let sumB = 0;
+        let sumW = 0;
+
+        const y0 = Math.max(0, y - 2);
+        const y1 = Math.min(h - 1, y + 2);
+        const x0 = Math.max(0, x - 2);
+        const x1 = Math.min(w - 1, x + 2);
+
+        for (let ny = y0; ny <= y1; ny++) {
+          const dy = ny - y;
+          const rowOff = ny * w;
+          for (let nx = x0; nx <= x1; nx++) {
+            const np = rowOff + nx;
+            if (edgeMask[np] !== 2) continue;
+            const dx = nx - x;
+            const weight = 1 / (dx * dx + dy * dy);
+            const nIdx = np * 4;
+            sumR += dst[nIdx] * weight;
+            sumG += dst[nIdx + 1] * weight;
+            sumB += dst[nIdx + 2] * weight;
+            sumW += weight;
+          }
+        }
+
+        // Fallback para trazos finos (1-2 px) sin píxeles interiores sólidos: usar el vecino opaco más lejano al fondo
+        if (sumW === 0) {
+          let bestDistSq = -1;
+          let bestIdx = -1;
+          const fy0 = Math.max(0, y - 1);
+          const fy1 = Math.min(h - 1, y + 1);
+          const fx0 = Math.max(0, x - 1);
+          const fx1 = Math.min(w - 1, x + 1);
+          for (let ny = fy0; ny <= fy1; ny++) {
+            const rowOff = ny * w;
+            for (let nx = fx0; nx <= fx1; nx++) {
+              const np = rowOff + nx;
+              if (np === p) continue;
+              const nIdx = np * 4;
+              if (dst[nIdx + 3] < 200) continue;
+              const dr = dst[nIdx] - bg.r;
+              const dg = dst[nIdx + 1] - bg.g;
+              const db = dst[nIdx + 2] - bg.b;
+              const dSq = dr * dr + dg * dg + db * db;
+              if (dSq > bestDistSq) {
+                bestDistSq = dSq;
+                bestIdx = nIdx;
+              }
+            }
+          }
+          if (bestIdx >= 0) {
+            sumR = dst[bestIdx];
+            sumG = dst[bestIdx + 1];
+            sumB = dst[bestIdx + 2];
+            sumW = 1;
+          }
+        }
+
+        if (sumW > 0) {
+          const fgR = sumR / sumW;
+          const fgG = sumG / sumW;
+          const fgB = sumB / sumW;
+
+          const vr = bg.r - fgR;
+          const vg = bg.g - fgG;
+          const vb = bg.b - fgB;
+          const lenSq = vr * vr + vg * vg + vb * vb;
+
+          let t = 0;
+          let perpDistSq = Infinity;
+          if (lenSq > 400) {
+            t = ((r - fgR) * vr + (g - fgG) * vg + (b - fgB) * vb) / lenSq;
+            const pr = fgR + t * vr;
+            const pg = fgG + t * vg;
+            const pb = fgB + t * vb;
+            const dr = r - pr;
+            const dg = g - pg;
+            const db = b - pb;
+            perpDistSq = dr * dr + dg * dg + db * db;
+          }
+
+          if (a < 245) {
+            // Píxel semitransparente: desmezclar el color de fondo y acercar al color interior limpio del sujeto
+            const af = a / 255;
+            const uR = Math.max(0, Math.min(255, (r - (1 - af) * bg.r) / af));
+            const uG = Math.max(0, Math.min(255, (g - (1 - af) * bg.g) / af));
+            const uB = Math.max(0, Math.min(255, (b - (1 - af) * bg.b) / af));
+            const wUnmix = Math.max(0, (af - 0.55) / 0.45);
+            dst[idx] = Math.round(fgR * (1 - wUnmix) + uR * wUnmix);
+            dst[idx + 1] = Math.round(fgG * (1 - wUnmix) + uG * wUnmix);
+            dst[idx + 2] = Math.round(fgB * (1 - wUnmix) + uB * wUnmix);
+
+            if (lenSq > 400 && t > 0.72 && perpDistSq < 52 * 52) {
+              dst[idx + 3] = 0;
+              removedAny = true;
+            }
+          } else if (lenSq > 400 && t > 0.12 && t < 1.15 && perpDistSq < 48 * 48) {
+            // Píxel opaco de borde contaminado por antialiasing del fondo: restaurar color puro del sujeto
+            dst[idx] = Math.round(fgR);
+            dst[idx + 1] = Math.round(fgG);
+            dst[idx + 2] = Math.round(fgB);
+
+            if (t >= 0.72 || (feather === 0 && t >= 0.42)) {
+              dst[idx + 3] = 0;
+              removedAny = true;
+            } else if (t > 0.28 && feather > 0) {
+              const newA = Math.round(255 * Math.max(0, 1 - (t - 0.22) / 0.55));
+              dst[idx + 3] = newA < alphaCutoff ? 0 : newA;
+              if (dst[idx + 3] === 0) removedAny = true;
+            }
+          }
+        } else if (a < 245 && a > 64) {
+          // Píxel semitransparente aislado sin vecinos sólidos: unmix acotado directo
+          const af = a / 255;
+          dst[idx] = Math.max(0, Math.min(255, Math.round((r - (1 - af) * bg.r) / af)));
+          dst[idx + 1] = Math.max(0, Math.min(255, Math.round((g - (1 - af) * bg.g) / af)));
+          dst[idx + 2] = Math.max(0, Math.min(255, Math.round((b - (1 - af) * bg.b) / af)));
+        }
+      }
+    }
+
+    if (!removedAny) break;
   }
 };
 
@@ -79,7 +296,8 @@ export const removeComplexPhotoBackground = (
     tolerance = 36,
     feather = 14,
     choke = 1,
-    edgeStrength = 55
+    edgeStrength = 55,
+    defringe = true
   } = {}
 ) => {
   if (!baseData) return null;
@@ -135,12 +353,22 @@ export const removeComplexPhotoBackground = (
   const centroids = [];
   for (let k = 0; k < numClusters; k++) {
     const sampleP = borderSamples[Math.floor((k * borderSamples.length) / numClusters)];
-    centroids.push({ L: labL[sampleP], a: labA[sampleP], b: labB[sampleP] });
+    const sIdx = sampleP * 4;
+    centroids.push({
+      L: labL[sampleP],
+      a: labA[sampleP],
+      b: labB[sampleP],
+      r: src[sIdx],
+      g: src[sIdx + 1],
+      bRgb: src[sIdx + 2]
+    });
   }
 
   // 5 iteraciones rápidas de K-Means sobre las muestras de borde
   for (let iter = 0; iter < 5; iter++) {
-    const sums = Array.from({ length: numClusters }, () => ({ L: 0, a: 0, b: 0, count: 0 }));
+    const sums = Array.from({ length: numClusters }, () => ({
+      L: 0, a: 0, b: 0, r: 0, g: 0, bRgb: 0, count: 0
+    }));
     for (let i = 0; i < borderSamples.length; i++) {
       const p = borderSamples[i];
       let bestK = 0;
@@ -155,9 +383,13 @@ export const removeComplexPhotoBackground = (
           bestK = k;
         }
       }
+      const pIdx = p * 4;
       sums[bestK].L += labL[p];
       sums[bestK].a += labA[p];
       sums[bestK].b += labB[p];
+      sums[bestK].r += src[pIdx];
+      sums[bestK].g += src[pIdx + 1];
+      sums[bestK].bRgb += src[pIdx + 2];
       sums[bestK].count++;
     }
     for (let k = 0; k < numClusters; k++) {
@@ -165,9 +397,32 @@ export const removeComplexPhotoBackground = (
         centroids[k].L = sums[k].L / sums[k].count;
         centroids[k].a = sums[k].a / sums[k].count;
         centroids[k].b = sums[k].b / sums[k].count;
+        centroids[k].r = sums[k].r / sums[k].count;
+        centroids[k].g = sums[k].g / sums[k].count;
+        centroids[k].bRgb = sums[k].bRgb / sums[k].count;
       }
     }
   }
+
+  // Centroide RGB de fondo más cercano a un píxel (para descontaminar halos en degradados)
+  const nearestBgRgb = (p) => {
+    let bestK = 0;
+    let minDistSq = Infinity;
+    const pL = labL[p];
+    const pa = labA[p];
+    const pb = labB[p];
+    for (let k = 0; k < numClusters; k++) {
+      const dL = (pL - centroids[k].L) * 0.68;
+      const da = pa - centroids[k].a;
+      const db = pb - centroids[k].b;
+      const dSq = dL * dL + da * da + db * db;
+      if (dSq < minDistSq) {
+        minDistSq = dSq;
+        bestK = k;
+      }
+    }
+    return { r: centroids[bestK].r, g: centroids[bestK].g, b: centroids[bestK].bRgb };
+  };
 
   // Distancia perceptual mínima de un píxel al modelo multi-cluster de fondo
   const minLabDistanceToBg = (p) => {
@@ -281,6 +536,9 @@ export const removeComplexPhotoBackground = (
   }
 
   applyMorphologicalChoke(dst, w, h, choke);
+  if (defringe) {
+    decontaminateEdgeHalo(dst, w, h, nearestBgRgb, { feather, passes: 2 });
+  }
 
   if (typeof ImageData !== 'undefined') {
     return new ImageData(dst, w, h);
@@ -294,11 +552,12 @@ export const removeBackground = (baseData, {
   feather = 12,
   choke = 0,
   contiguous = true,
-  mode = 'color' // 'color' | 'ai-subject'
+  mode = 'color', // 'color' | 'ai-subject'
+  defringe = true
 } = {}) => {
   if (!baseData) return null;
   if (mode === 'ai-subject') {
-    return removeComplexPhotoBackground(baseData, { tolerance, feather, choke });
+    return removeComplexPhotoBackground(baseData, { tolerance, feather, choke, defringe });
   }
 
   const w = baseData.width;
@@ -378,6 +637,9 @@ export const removeBackground = (baseData, {
   }
 
   applyMorphologicalChoke(dst, w, h, choke);
+  if (defringe) {
+    decontaminateEdgeHalo(dst, w, h, () => target, { feather, passes: 2 });
+  }
 
   if (typeof ImageData !== 'undefined') {
     return new ImageData(dst, w, h);

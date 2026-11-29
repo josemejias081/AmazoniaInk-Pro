@@ -187,3 +187,102 @@ test('removeBackground ai-subject mode removes multi-tone gradient backgrounds w
   assert.equal(result.data[grassIdx + 3], 0, 'Bottom grass background must be removed');
   assert.equal(result.data[subjectIdx + 3], 255, 'Central subject must remain opaque');
 });
+
+test('removeBackground defringe eliminates white antialiasing halo around dark artwork without erasing colored outlines', () => {
+  const w = 40;
+  const h = 40;
+  const data = new Uint8ClampedArray(w * h * 4);
+
+  // White background
+  data.fill(255);
+
+  // Dark square (12..27) in pure black (#000000)
+  for (let y = 12; y <= 27; y++) {
+    for (let x = 12; x <= 27; x++) {
+      const idx = (y * w + x) * 4;
+      data[idx] = 0;
+      data[idx + 1] = 0;
+      data[idx + 2] = 0;
+      data[idx + 3] = 255;
+    }
+  }
+
+  // 1px antialiasing halo on top/bottom/left edges in mid-gray (140, 140, 140) — outside tolerance=25 from white!
+  for (let x = 11; x <= 28; x++) {
+    for (const y of [11, 28]) {
+      const idx = (y * w + x) * 4;
+      data[idx] = 140;
+      data[idx + 1] = 140;
+      data[idx + 2] = 140;
+      data[idx + 3] = 255;
+    }
+  }
+  for (let y = 12; y <= 27; y++) {
+    const leftIdx = (y * w + 11) * 4;
+    data[leftIdx] = 140;
+    data[leftIdx + 1] = 140;
+    data[leftIdx + 2] = 140;
+    data[leftIdx + 3] = 255;
+
+    // Right edge (x=28) has an intentional yellow outline (#ffdc00) that must be preserved!
+    const rightIdx = (y * w + 28) * 4;
+    data[rightIdx] = 255;
+    data[rightIdx + 1] = 220;
+    data[rightIdx + 2] = 0;
+    data[rightIdx + 3] = 255;
+  }
+
+  const result = removeBackground({ width: w, height: h, data }, {
+    targetColor: '#ffffff',
+    tolerance: 25,
+    feather: 8,
+    choke: 0,
+    contiguous: true,
+    defringe: true
+  });
+
+  // Top halo pixel (x=20, y=11): must be decontaminated to pure black (0,0,0), not gray (140,140,140)
+  const topHaloIdx = (11 * w + 20) * 4;
+  assert.ok(result.data[topHaloIdx] < 15 && result.data[topHaloIdx + 1] < 15 && result.data[topHaloIdx + 2] < 15,
+    'Antialiasing gray halo RGB must be decontaminated to subject color');
+
+  // Intentional yellow outline on right edge (x=28, y=20) must remain opaque and yellow
+  const yellowOutlineIdx = (20 * w + 28) * 4;
+  assert.equal(result.data[yellowOutlineIdx + 3], 255, 'Intentional colored outline must remain opaque');
+  assert.equal(result.data[yellowOutlineIdx], 255, 'Intentional colored outline R must be preserved');
+  assert.equal(result.data[yellowOutlineIdx + 1], 220, 'Intentional colored outline G must be preserved');
+  assert.equal(result.data[yellowOutlineIdx + 2], 0, 'Intentional colored outline B must be preserved');
+});
+
+test('removeBackground choke cleanly erodes 1px border to transparent instead of leaving semi-transparent halo', () => {
+  const w = 30;
+  const h = 30;
+  const data = new Uint8ClampedArray(w * h * 4);
+  data.fill(255);
+
+  for (let y = 10; y < 20; y++) {
+    for (let x = 10; x < 20; x++) {
+      const idx = (y * w + x) * 4;
+      data[idx] = 20;
+      data[idx + 1] = 20;
+      data[idx + 2] = 20;
+      data[idx + 3] = 255;
+    }
+  }
+
+  const result = removeBackground({ width: w, height: h, data }, {
+    targetColor: '#ffffff',
+    tolerance: 25,
+    feather: 0,
+    choke: 1,
+    contiguous: true
+  });
+
+  // Outer ring of the 10..19 square (e.g. x=10, y=15) must be eroded cleanly to alpha 0
+  const erodedEdgeIdx = (15 * w + 10) * 4;
+  assert.equal(result.data[erodedEdgeIdx + 3], 0, 'Choke 1px must cleanly remove the outer border pixel');
+
+  // Inner pixel (x=15, y=15) remains fully opaque
+  const centerIdx = (15 * w + 15) * 4;
+  assert.equal(result.data[centerIdx + 3], 255, 'Interior artwork must remain opaque');
+});

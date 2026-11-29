@@ -327,6 +327,7 @@ export default function App() {
   const [bgTolerance, setBgTolerance] = useState(32);
   const [bgFeather, setBgFeather] = useState(12);
   const [bgChoke, setBgChoke] = useState(1); // Contracción de bordes (0 a 4 px)
+  const [bgDefringe, setBgDefringe] = useState(true); // Descontaminación anti-halo de contorno (DTF)
   const [bgContiguous, setBgContiguous] = useState(true); // Solo bordes exteriores vs Knockout en toda la imagen
   const [bgMode, setBgMode] = useState('color'); // 'color' | 'ai-subject' (Segmentación CIE L*a*b* + Sobel)
   const [bgInteractionMode, setBgInteractionMode] = useState('picker'); // 'picker' | 'eraser' | 'restore'
@@ -659,7 +660,7 @@ export default function App() {
           printUnit, printDpi, printWidthCm, printHeightCm, lockAspect, mirrorMode,
           sharpenFilter, exportRegMarks, exportBackgroundMode, exportFormat, exportPreset,
           exportQuality, exportFilenamePrefix, bgTargetColor, bgTolerance, bgFeather,
-          bgChoke, bgContiguous, bgMode, htMode, htMethod, htFrequency, htAngle, htShape,
+          bgChoke, bgDefringe, bgContiguous, bgMode, htMode, htMethod, htFrequency, htAngle, htShape,
           vecNumColors, htContrast, htThreshold, htInvert, htRemoveBlackEdges,
           htCropThreshold, htBlackPoint, htWhitePoint, htGamma, vecSmoothness,
           vecDetailLevel, vecTrappingPx, vecIgnoreTransparent, vecRegMarks, vecPathMode,
@@ -754,6 +755,7 @@ export default function App() {
       setBgTolerance(settings.bgTolerance);
       setBgFeather(settings.bgFeather);
       setBgChoke(settings.bgChoke);
+      setBgDefringe(settings.bgDefringe ?? true);
       setBgContiguous(settings.bgContiguous);
       setBgMode(settings.bgMode || 'color');
       setHtMode(settings.htMode);
@@ -812,9 +814,10 @@ export default function App() {
       feather: bgFeather,
       choke: bgChoke,
       contiguous: bgContiguous,
-      mode: bgMode
+      mode: bgMode,
+      defringe: bgDefringe
     });
-  }, [bgTargetColor, bgTolerance, bgFeather, bgChoke, bgContiguous, bgMode]);
+  }, [bgTargetColor, bgTolerance, bgFeather, bgChoke, bgContiguous, bgMode, bgDefringe]);
 
   // ==========================================================================
   // MOTOR 2: GENERADOR DE SEMITONOS (HALFTONE DTF, SERIGRAFÍA Y CMYK)
@@ -2709,8 +2712,39 @@ export default function App() {
                         className="w-full accent-emerald-400"
                       />
                       <p className="text-[11px] text-stone-500 mt-1">
-                        Contrae ligeramente el borde para evitar que asome un halo del fondo al imprimir base blanca en DTF.
+                        Contrae el borde hacia adentro para recortar restos del fondo al imprimir base blanca en DTF.
                       </p>
+                    </div>
+
+                    <div className="pt-2 border-t border-stone-800/80 flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-medium text-stone-200">
+                          Limpieza Anti-Halo (Defringe DTF)
+                        </div>
+                        <p className="text-[11px] text-stone-500 mt-0.5 leading-snug">
+                          Descontamina el contorno mezclado con el fondo para evitar halos al estampar.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={bgDefringe}
+                        onClick={() => {
+                          setBgDefringe((prev) => !prev);
+                          setBgPreviewPending(true);
+                        }}
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border transition-colors ${
+                          bgDefringe
+                            ? 'bg-emerald-500 border-emerald-400'
+                            : 'bg-stone-800 border-stone-700'
+                        }`}
+                      >
+                        <span
+                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                            bgDefringe ? 'translate-x-4' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
                     </div>
                   </div>
 
