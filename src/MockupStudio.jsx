@@ -83,8 +83,20 @@ const buildPhotorealisticTemplateData = (img, productId, isCustomPhoto = false) 
   const rawData = baseCtx.getImageData(0, 0, w, h).data;
 
   const total = w * h;
-  const alphaMap = new Uint8ClampedArray(total);
+  const alphaMap = new Uint8ClampedArray(total); // Máscara de recoloración (qué parte toma productColor)
+  const cutoutAlpha = new Uint8ClampedArray(total); // Máscara de silueta real del producto (elimina el fondo y el halo gris)
   const lumMap = new Float32Array(total);
+
+  // Medir luminancia real de las esquinas superiores del estudio para calibrar el recorte sin halo
+  const cornerLums = [
+    0,
+    (w - 1) * 4,
+    (Math.min(h - 1, 10) * w + 10) * 4,
+    (Math.min(h - 1, 10) * w + Math.max(0, w - 11)) * 4
+  ].map((ci) => 0.299 * rawData[ci] + 0.587 * rawData[ci + 1] + 0.114 * rawData[ci + 2]);
+  const bgLum = cornerLums.reduce((a, b) => a + b, 0) / cornerLums.length;
+  const edgeLow = Math.max(48, bgLum + 24);
+  const edgeHigh = edgeLow + 42;
 
   let minX = w;
   let minY = h;
@@ -105,9 +117,8 @@ const buildPhotorealisticTemplateData = (img, productId, isCustomPhoto = false) 
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
 
       if (isCustomPhoto) {
-        // En fotografías propias del usuario (prendas negras, de color o con fondo claro/oscuro),
-        // preservamos el color real de la foto y usamos su canal alfa para permitir estampar SIEMPRE por encima.
         alphaMap[p] = a;
+        cutoutAlpha[p] = a;
         lumMap[p] = Math.max(0.1, Math.min(1.12, lum / 236));
         if (a > 40) {
           if (x < minX) minX = x;
@@ -118,30 +129,60 @@ const buildPhotorealisticTemplateData = (img, productId, isCustomPhoto = false) 
         continue;
       }
 
-      // El fondo de estudio oficial es gris carbón oscuro (~17..42). Cualquier píxel > 52 pertenece al producto blanco.
-      let maskAlpha = Math.max(0, Math.min(255, Math.round((lum - 46) * 5.2)));
+      // Silueta limpia del producto respecto al fondo carbón de estudio (elimina el halo gris del borde blanco)
+      let silAlpha = Math.max(0, Math.min(255, Math.round(((lum - edgeLow) / (edgeHigh - edgeLow)) * 255)));
+      let recolorA = silAlpha;
 
-      // En el Termo, preservar intactos el tapón negro mate y el anillo de acero inoxidable superior (ny < 0.252)
-      if (productId === 'thermos-bottle' && ny < 0.252) {
-        maskAlpha = 0;
+      // En el Termo, el tapón negro mate y el anillo metálico superior (ny < 0.254) no se recolorean,
+      // pero sí se preservan dentro de la silueta del producto (cutoutAlpha)
+      if (productId === 'thermos-bottle' && ny < 0.254) {
+        recolorA = 0;
+        const inCapZone = nx >= 0.39 && nx <= 0.61 && ny >= 0.132;
+        if (inCapZone && (lum < bgLum - 6 || lum > bgLum + 14)) {
+          silAlpha = 255;
+        }
       }
 
-      // En el Libro, preservar intacto el bloque de páginas color crema del canto derecho (nx > 0.712)
+      // En el Libro, el bloque de páginas color crema del canto derecho (nx > 0.712) mantiene su color natural
       if (productId === 'book-cover' && nx > 0.712) {
-        maskAlpha = 0;
+        recolorA = 0;
       }
 
-      alphaMap[p] = maskAlpha;
-      // Normalizar luminancia respecto al blanco iluminado del estudio (~236)
-      lumMap[p] = Math.max(0.08, Math.min(1.12, lum / 236));
+      alphaMap[p] = recolorA;
+      cutoutAlpha[p] = silAlpha;
+      // En píxeles de borde semitransparentes, evitar que la luminancia oscura del fondo oscurezca/aclare artificialmente
+      const safeLum = silAlpha > 0 && silAlpha < 250 ? Math.max(0.55, lum / 236) : lum / 236;
+      lumMap[p] = Math.max(0.08, Math.min(1.12, safeLum));
 
-      if (maskAlpha > 110) {
+      if (recolorA > 140) {
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
         if (y < minY) minY = y;
         if (y > maxY) maxY = y;
       }
     }
+  }
+
+  // Contracción suave de 1 px (Choke anti-halo) sobre la silueta oficial para eliminar cualquier residuo difuso en prendas negras
+  if (!isCustomPhoto && productId !== 'thermos-bottle') {
+    const choked = new Uint8ClampedArray(cutoutAlpha);
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const p = row + x;
+        if (cutoutAlpha[p] === 0) continue;
+        const minNeighbor = Math.min(
+          cutoutAlpha[p - 1],
+          cutoutAlpha[p + 1],
+          cutoutAlpha[p - w],
+          cutoutAlpha[p + w]
+        );
+        if (minNeighbor < cutoutAlpha[p]) {
+          choked[p] = Math.round(cutoutAlpha[p] * 0.35 + minNeighbor * 0.65);
+        }
+      }
+    }
+    cutoutAlpha.set(choked);
   }
 
   if (maxX <= minX || maxY <= minY) {
@@ -157,6 +198,7 @@ const buildPhotorealisticTemplateData = (img, productId, isCustomPhoto = false) 
     isCustomPhoto,
     rawData,
     alphaMap,
+    cutoutAlpha,
     lumMap,
     bbox: {
       minX,
@@ -169,29 +211,119 @@ const buildPhotorealisticTemplateData = (img, productId, isCustomPhoto = false) 
   };
 };
 
-// Dibuja el fondo del estudio cuando se usa un soporte 3D procedural (Taza)
+// Dibuja fondos de estudio fotográficos realistas (Ciclorama, Concreto Urbano, Taller Madera, Catálogo Claro y Esmeralda)
 const drawStudioBackdrop = (ctx, w, h, studioTheme = 'dark') => {
-  const grad = ctx.createRadialGradient(w * 0.5, h * 0.44, w * 0.08, w * 0.5, h * 0.5, w * 0.72);
-  if (studioTheme === 'light') {
-    grad.addColorStop(0, '#ffffff');
-    grad.addColorStop(0.65, '#f1f5f9');
-    grad.addColorStop(1, '#cbd5e1');
-  } else if (studioTheme === 'warm') {
-    grad.addColorStop(0, '#292524');
-    grad.addColorStop(0.7, '#1c1917');
-    grad.addColorStop(1, '#0c0a09');
-  } else {
-    grad.addColorStop(0, '#222226');
-    grad.addColorStop(0.65, '#151518');
-    grad.addColorStop(1, '#0c0c0e');
-  }
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, w, h);
+  const horizonY = h * 0.76;
 
+  if (studioTheme === 'light') {
+    // Catálogo Claro (Ciclorama infinito blanco/gris perla de e-commerce)
+    const wallGrad = ctx.createRadialGradient(w * 0.5, h * 0.34, w * 0.05, w * 0.5, h * 0.45, w * 0.78);
+    wallGrad.addColorStop(0, '#ffffff');
+    wallGrad.addColorStop(0.65, '#f1f5f9');
+    wallGrad.addColorStop(1, '#d8e0ea');
+    ctx.fillStyle = wallGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    const floorGrad = ctx.createLinearGradient(0, horizonY - 24, 0, h);
+    floorGrad.addColorStop(0, 'rgba(148, 163, 184, 0)');
+    floorGrad.addColorStop(0.35, 'rgba(148, 163, 184, 0.14)');
+    floorGrad.addColorStop(1, 'rgba(100, 116, 139, 0.24)');
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, horizonY - 24, w, h - horizonY + 24);
+  } else if (studioTheme === 'concrete') {
+    // Concreto Urbano / Galería Minimalista con haz de luz diagonal de ventana
+    const wallGrad = ctx.createLinearGradient(0, 0, w, h);
+    wallGrad.addColorStop(0, '#44464b');
+    wallGrad.addColorStop(0.55, '#2f3136');
+    wallGrad.addColorStop(1, '#1e2024');
+    ctx.fillStyle = wallGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Haz de luz natural diagonal desde arriba-izquierda
+    ctx.save();
+    const beamGrad = ctx.createLinearGradient(w * 0.15, 0, w * 0.78, h * 0.85);
+    beamGrad.addColorStop(0, 'rgba(255, 255, 255, 0.14)');
+    beamGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.04)');
+    beamGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(w * 0.62, 0);
+    ctx.lineTo(w * 0.92, h);
+    ctx.lineTo(w * 0.22, h);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Superficie de piso de microcemento
+    const floorGrad = ctx.createLinearGradient(0, horizonY, 0, h);
+    floorGrad.addColorStop(0, 'rgba(15, 16, 18, 0.42)');
+    floorGrad.addColorStop(0.18, 'rgba(24, 26, 30, 0.22)');
+    floorGrad.addColorStop(1, 'rgba(9, 10, 12, 0.65)');
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, horizonY, w, h - horizonY);
+  } else if (studioTheme === 'warm') {
+    // Taller Cálido / Mesa de Madera Nogal con luz cálida de estudio
+    const wallGrad = ctx.createRadialGradient(w * 0.5, h * 0.35, w * 0.06, w * 0.5, h * 0.5, w * 0.76);
+    wallGrad.addColorStop(0, '#3b312b');
+    wallGrad.addColorStop(0.55, '#231d19');
+    wallGrad.addColorStop(1, '#120f0d');
+    ctx.fillStyle = wallGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Superficie de mesa cálida en perspectiva
+    const tableGrad = ctx.createLinearGradient(0, horizonY, 0, h);
+    tableGrad.addColorStop(0, '#2e241d');
+    tableGrad.addColorStop(0.25, '#251c16');
+    tableGrad.addColorStop(1, '#140f0c');
+    ctx.fillStyle = tableGrad;
+    ctx.fillRect(0, horizonY, w, h - horizonY);
+
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.12)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, horizonY);
+    ctx.lineTo(w, horizonY);
+    ctx.stroke();
+  } else if (studioTheme === 'emerald') {
+    // Estudio Marca AmazoniaInk (Ciclorama oscuro con luz de recorte esmeralda)
+    const wallGrad = ctx.createRadialGradient(w * 0.5, h * 0.38, w * 0.05, w * 0.5, h * 0.5, w * 0.76);
+    wallGrad.addColorStop(0, '#0f2d25');
+    wallGrad.addColorStop(0.52, '#0b1b18');
+    wallGrad.addColorStop(1, '#070a09');
+    ctx.fillStyle = wallGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    const floorGrad = ctx.createLinearGradient(0, horizonY, 0, h);
+    floorGrad.addColorStop(0, 'rgba(16, 185, 129, 0.08)');
+    floorGrad.addColorStop(1, 'rgba(4, 7, 6, 0.75)');
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, horizonY, w, h - horizonY);
+  } else {
+    // Estudio Oscuro Profesional (Ciclorama gris grafito con foco cenital suave)
+    const wallGrad = ctx.createRadialGradient(w * 0.5, h * 0.36, w * 0.06, w * 0.5, h * 0.5, w * 0.76);
+    wallGrad.addColorStop(0, '#2a2b30');
+    wallGrad.addColorStop(0.55, '#191a1e');
+    wallGrad.addColorStop(1, '#0d0d10');
+    ctx.fillStyle = wallGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    const floorGrad = ctx.createLinearGradient(0, horizonY, 0, h);
+    floorGrad.addColorStop(0, 'rgba(0, 0, 0, 0.32)');
+    floorGrad.addColorStop(0.3, 'rgba(18, 19, 22, 0.15)');
+    floorGrad.addColorStop(1, 'rgba(5, 5, 7, 0.65)');
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, horizonY, w, h - horizonY);
+  }
+
+  // Sombra de contacto realista en la base del producto
   ctx.save();
-  ctx.fillStyle = studioTheme === 'light' ? 'rgba(15, 23, 42, 0.14)' : 'rgba(0, 0, 0, 0.5)';
+  const shadowGrad = ctx.createRadialGradient(w * 0.5, h * 0.87, w * 0.03, w * 0.5, h * 0.87, w * 0.25);
+  shadowGrad.addColorStop(0, studioTheme === 'light' ? 'rgba(15, 23, 42, 0.22)' : 'rgba(0, 0, 0, 0.55)');
+  shadowGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = shadowGrad;
   ctx.beginPath();
-  ctx.ellipse(w * 0.5, h * 0.88, w * 0.25, h * 0.032, 0, 0, Math.PI * 2);
+  ctx.ellipse(w * 0.5, h * 0.87, w * 0.26, h * 0.042, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 };
@@ -390,13 +522,6 @@ const renderPhotorealisticProductScene = (
   const darkGarmentHighlightBoost = (1 - targetLum) * 62;
   const glossBoost = finishMode === 'gloss' ? 18 : 0;
 
-  const bgTint =
-    studioTheme === 'light'
-      ? { r: 232, g: 236, b: 242, replaceBg: true }
-      : studioTheme === 'warm'
-      ? { r: 26, g: 22, b: 20, replaceBg: true }
-      : { r: 0, g: 0, b: 0, replaceBg: false };
-
   const totalPixels = tw * th;
   if (template.isCustomPhoto) {
     // Modo Foto de Prenda Propia: respeta la fotografía original (negra, color o blanca)
@@ -433,26 +558,31 @@ const renderPhotorealisticProductScene = (
       dst[idx + 3] = origA;
     }
   } else {
+    const cutout = template.cutoutAlpha || alphaMap;
     for (let p = 0; p < totalPixels; p++) {
       const idx = p * 4;
+      const silA = cutout[p];
+
+      // Fondo transparente real: permite que se vea el ciclorama/estudio fotorrealista debajo SIN ningún halo gris
+      if (silA === 0) {
+        dst[idx] = 0;
+        dst[idx + 1] = 0;
+        dst[idx + 2] = 0;
+        dst[idx + 3] = 0;
+        continue;
+      }
+
       const origR = rawData[idx];
       const origG = rawData[idx + 1];
       const origB = rawData[idx + 2];
-      const maskA = alphaMap[p];
+      const recolorA = alphaMap[p];
 
-      if (maskA === 0) {
-        if (bgTint.replaceBg && origR < 55 && origG < 55 && origB < 58) {
-          // Adaptar suavemente el fondo del estudio conservando la sombra proyectada en el suelo
-          const bgShadowFactor = Math.max(0.55, Math.min(1, (origR + 12) / 38));
-          dst[idx] = Math.round(bgTint.r * bgShadowFactor);
-          dst[idx + 1] = Math.round(bgTint.g * bgShadowFactor);
-          dst[idx + 2] = Math.round(bgTint.b * bgShadowFactor);
-        } else {
-          dst[idx] = origR;
-          dst[idx + 1] = origG;
-          dst[idx + 2] = origB;
-        }
-        dst[idx + 3] = 255;
+      // Partes no recoloreables que sí pertenecen a la silueta (ej. tapón/cuello metálico del termo o páginas crema del libro)
+      if (recolorA === 0) {
+        dst[idx] = origR;
+        dst[idx + 1] = origG;
+        dst[idx + 2] = origB;
+        dst[idx + 3] = silA;
         continue;
       }
 
@@ -476,7 +606,6 @@ const renderPhotorealisticProductScene = (
       }
 
       // Aplicar sombreado fotográfico real (pliegues, costuras, textura de algodón/lona)
-      // En zonas con diseño estampado, las sombras de los pliegues penetran un 82% para que el estampado siga cada arruga
       const shadowMultiplier = artAlphaNorm > 0 ? 0.18 + 0.82 * Math.min(1.06, lum) : Math.min(1.05, lum);
       const foldHighlight =
         Math.max(0, lum - 0.72) *
@@ -486,28 +615,20 @@ const renderPhotorealisticProductScene = (
       const shadedG = Math.min(255, Math.max(0, baseG * shadowMultiplier + foldHighlight));
       const shadedB = Math.min(255, Math.max(0, baseB * shadowMultiplier + foldHighlight));
 
-      if (maskA >= 250) {
-        dst[idx] = Math.round(shadedR);
-        dst[idx + 1] = Math.round(shadedG);
-        dst[idx + 2] = Math.round(shadedB);
-      } else {
-        const m = maskA / 255;
-        dst[idx] = Math.round(origR * (1 - m) + shadedR * m);
-        dst[idx + 1] = Math.round(origG * (1 - m) + shadedG * m);
-        dst[idx + 2] = Math.round(origB * (1 - m) + shadedB * m);
-      }
-      dst[idx + 3] = 255;
+      // Escribir siempre el color limpio de la prenda/diseño con alfa real `silA` (NUNCA mezclar con `origR` blanco del borde)
+      dst[idx] = Math.round(shadedR);
+      dst[idx + 1] = Math.round(shadedG);
+      dst[idx + 2] = Math.round(shadedB);
+      dst[idx + 3] = silA;
     }
   }
 
   outCtx.putImageData(outImg, 0, 0);
 
-  // 3. Dibujar la fotografía procesada centrada y cubriendo el escenario del estudio
-  ctx.fillStyle =
-    studioTheme === 'light' ? '#e2e8f0' : studioTheme === 'warm' ? '#1c1917' : '#121215';
-  ctx.fillRect(0, 0, canvasW, canvasH);
+  // 3. Dibujar primero el escenario fotorrealista de estudio y encima el producto recortado con sombra real
+  drawStudioBackdrop(ctx, canvasW, canvasH, studioTheme);
 
-  const fitScale = Math.min(canvasW / tw, canvasH / th);
+  const fitScale = Math.min((canvasW * 0.94) / tw, (canvasH * 0.94) / th);
   const drawW = tw * fitScale;
   const drawH = th * fitScale;
   const offsetX = (canvasW - drawW) * 0.5;
@@ -516,6 +637,11 @@ const renderPhotorealisticProductScene = (
   ctx.save();
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
+  if (!template.isCustomPhoto) {
+    ctx.shadowColor = studioTheme === 'light' ? 'rgba(15, 23, 42, 0.22)' : 'rgba(0, 0, 0, 0.55)';
+    ctx.shadowBlur = 28;
+    ctx.shadowOffsetY = 14;
+  }
   ctx.drawImage(outCanvas, offsetX, offsetY, drawW, drawH);
   ctx.restore();
 };
@@ -1769,8 +1895,10 @@ export default function MockupStudio({
             <div className="flex items-center bg-stone-900/95 border border-stone-700 rounded-xl p-1 text-[11px] shadow-xl">
               {[
                 { id: 'dark', label: 'Estudio Oscuro' },
-                { id: 'warm', label: 'Taller Cálido' },
-                { id: 'light', label: 'Catálogo Claro' }
+                { id: 'concrete', label: 'Concreto Urbano' },
+                { id: 'warm', label: 'Taller Madera' },
+                { id: 'light', label: 'Catálogo Claro' },
+                { id: 'emerald', label: 'Estudio Marca' }
               ].map((t) => (
                 <button
                   key={t.id}
